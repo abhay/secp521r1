@@ -1,0 +1,11 @@
+name = "secp521r1_proofs"
+version = "0.1.0"
+defaultTargets = ["Secp521r1Proofs", "secp521r1_spec"]
+
+[[lean_lib]]
+name = "Secp521r1Proofs"
+roots = ["Secp521r1Proofs"]
+
+[[lean_exe]]
+name = "secp521r1_spec"
+root = "Main"

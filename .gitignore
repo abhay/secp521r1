@@ -1,0 +1,6 @@
+build/
+proofs/.lake/
+*.o
+*.a
+*.so
+*.dylib
