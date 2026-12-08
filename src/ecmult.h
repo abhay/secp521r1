@@ -23,6 +23,9 @@ static void secp521r1_ecmult_gen(const secp521r1_ecmult_gen_context *ctx, secp52
 /* Constant-time: r = q * a (for secret scalar q and arbitrary point a). */
 static void secp521r1_ecmult_const(secp521r1_gep *r, const secp521r1_ge *a, const secp521r1_scalar *q);
 
+/* Variable-time Jacobian: r = na * a + ng * G (used for signature verification). */
+static void secp521r1_ecmult_gej_var(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_scalar *na, const secp521r1_scalar *ng);
+
 /* Variable-time: r = na * a + ng * G (used for signature verification). */
 static void secp521r1_ecmult(secp521r1_gep *r, const secp521r1_gep *a, const secp521r1_scalar *na, const secp521r1_scalar *ng);
 

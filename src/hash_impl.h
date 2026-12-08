@@ -4,6 +4,11 @@
 #include "hash.h"
 #include "util.h"
 
+#if !defined(SECP521R1_DISABLE_HW_SHA) && defined(__aarch64__) && defined(__ARM_FEATURE_SHA512)
+#define SECP521R1_SHA512_ARM_CE 1
+#include <arm_neon.h>
+#endif
+
 static const uint64_t secp521r1_sha512_k[80] = {
     0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
     0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL, 0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL,
@@ -35,7 +40,7 @@ static const uint64_t secp521r1_sha512_k[80] = {
 #define SECP521R1_sig0_64(x) (SECP521R1_ROTR64((x), 1)  ^ SECP521R1_ROTR64((x), 8)  ^ ((x) >> 7))
 #define SECP521R1_sig1_64(x) (SECP521R1_ROTR64((x), 19) ^ SECP521R1_ROTR64((x), 61) ^ ((x) >> 6))
 
-static void secp521r1_sha512_transform(uint64_t *s, const unsigned char *chunk) {
+static SECP521R1_INLINE void secp521r1_sha512_transform_c99(uint64_t *s, const unsigned char *chunk) {
     uint64_t w[80];
     uint64_t a = s[0], b = s[1], c = s[2], d = s[3];
     uint64_t e = s[4], f = s[5], g = s[6], h = s[7];
@@ -68,6 +73,89 @@ static void secp521r1_sha512_transform(uint64_t *s, const unsigned char *chunk) 
     s[5] += f;
     s[6] += g;
     s[7] += h;
+}
+
+#if defined(SECP521R1_SHA512_ARM_CE)
+static void secp521r1_sha512_transform_arm_ce(uint64_t *s, const unsigned char *chunk) {
+    uint64x2_t ab = vld1q_u64(s + 0);
+    uint64x2_t cd = vld1q_u64(s + 2);
+    uint64x2_t ef = vld1q_u64(s + 4);
+    uint64x2_t gh = vld1q_u64(s + 6);
+    uint64x2_t ab_orig = ab;
+    uint64x2_t cd_orig = cd;
+    uint64x2_t ef_orig = ef;
+    uint64x2_t gh_orig = gh;
+    uint64x2_t w0, w1, w2, w3, w4, w5, w6, w7;
+    size_t r;
+
+#if defined(__AARCH64EB__)
+#define SECP521R1_SHA512_ARM_LOAD(p_) vreinterpretq_u64_u8(vld1q_u8((const uint8_t *)(p_)))
+#else
+#define SECP521R1_SHA512_ARM_LOAD(p_) vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8((const uint8_t *)(p_))))
+#endif
+
+#define SECP521R1_SHA512_ARM_ROUND(w_, k_off_) do { \
+    uint64x2_t wk_ = vaddq_u64((w_), vld1q_u64(secp521r1_sha512_k + (k_off_))); \
+    uint64x2_t sum_ = vaddq_u64(gh, vextq_u64(wk_, wk_, 1)); \
+    uint64x2_t t1_ = vsha512hq_u64(sum_, vextq_u64(ef, gh, 1), vextq_u64(cd, ef, 1)); \
+    uint64x2_t ab_new_ = vsha512h2q_u64(t1_, cd, ab); \
+    uint64x2_t ef_new_ = vaddq_u64(cd, t1_); \
+    gh = ef; \
+    ef = ef_new_; \
+    cd = ab; \
+    ab = ab_new_; \
+} while (0)
+
+#define SECP521R1_SHA512_ARM_SCHED(m0_, m1_, m4_, m5_, m7_) do { \
+    (m0_) = vsha512su1q_u64(vsha512su0q_u64((m0_), (m1_)), (m7_), vextq_u64((m4_), (m5_), 1)); \
+} while (0)
+
+    w0 = SECP521R1_SHA512_ARM_LOAD(chunk + 0);
+    w1 = SECP521R1_SHA512_ARM_LOAD(chunk + 16);
+    w2 = SECP521R1_SHA512_ARM_LOAD(chunk + 32);
+    w3 = SECP521R1_SHA512_ARM_LOAD(chunk + 48);
+    w4 = SECP521R1_SHA512_ARM_LOAD(chunk + 64);
+    w5 = SECP521R1_SHA512_ARM_LOAD(chunk + 80);
+    w6 = SECP521R1_SHA512_ARM_LOAD(chunk + 96);
+    w7 = SECP521R1_SHA512_ARM_LOAD(chunk + 112);
+
+    for (r = 0; r < 64; r += 16) {
+        SECP521R1_SHA512_ARM_ROUND(w0, r + 0);  SECP521R1_SHA512_ARM_SCHED(w0, w1, w4, w5, w7);
+        SECP521R1_SHA512_ARM_ROUND(w1, r + 2);  SECP521R1_SHA512_ARM_SCHED(w1, w2, w5, w6, w0);
+        SECP521R1_SHA512_ARM_ROUND(w2, r + 4);  SECP521R1_SHA512_ARM_SCHED(w2, w3, w6, w7, w1);
+        SECP521R1_SHA512_ARM_ROUND(w3, r + 6);  SECP521R1_SHA512_ARM_SCHED(w3, w4, w7, w0, w2);
+        SECP521R1_SHA512_ARM_ROUND(w4, r + 8);  SECP521R1_SHA512_ARM_SCHED(w4, w5, w0, w1, w3);
+        SECP521R1_SHA512_ARM_ROUND(w5, r + 10); SECP521R1_SHA512_ARM_SCHED(w5, w6, w1, w2, w4);
+        SECP521R1_SHA512_ARM_ROUND(w6, r + 12); SECP521R1_SHA512_ARM_SCHED(w6, w7, w2, w3, w5);
+        SECP521R1_SHA512_ARM_ROUND(w7, r + 14); SECP521R1_SHA512_ARM_SCHED(w7, w0, w3, w4, w6);
+    }
+
+    SECP521R1_SHA512_ARM_ROUND(w0, 64);
+    SECP521R1_SHA512_ARM_ROUND(w1, 66);
+    SECP521R1_SHA512_ARM_ROUND(w2, 68);
+    SECP521R1_SHA512_ARM_ROUND(w3, 70);
+    SECP521R1_SHA512_ARM_ROUND(w4, 72);
+    SECP521R1_SHA512_ARM_ROUND(w5, 74);
+    SECP521R1_SHA512_ARM_ROUND(w6, 76);
+    SECP521R1_SHA512_ARM_ROUND(w7, 78);
+
+#undef SECP521R1_SHA512_ARM_LOAD
+#undef SECP521R1_SHA512_ARM_ROUND
+#undef SECP521R1_SHA512_ARM_SCHED
+
+    vst1q_u64(s + 0, vaddq_u64(ab, ab_orig));
+    vst1q_u64(s + 2, vaddq_u64(cd, cd_orig));
+    vst1q_u64(s + 4, vaddq_u64(ef, ef_orig));
+    vst1q_u64(s + 6, vaddq_u64(gh, gh_orig));
+}
+#endif
+
+static void secp521r1_sha512_transform(uint64_t *s, const unsigned char *chunk) {
+#if defined(SECP521R1_SHA512_ARM_CE)
+    secp521r1_sha512_transform_arm_ce(s, chunk);
+#else
+    secp521r1_sha512_transform_c99(s, chunk);
+#endif
 }
 
 static void secp521r1_sha512_initialize(secp521r1_sha512 *hash) {

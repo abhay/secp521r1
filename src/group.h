@@ -20,6 +20,16 @@ typedef struct {
     secp521r1_fe z;
 } secp521r1_gep;
 
+/* Jacobian projective point (X : Y : Z) representing (X/Z^2, Y/Z^3).
+ * Used for variable-time public verification exploiting a = -3 (3M+5S doubling,
+ * 7M+4S mixed addition). Constant-time secret-key operations remain on RCB gep. */
+typedef struct {
+    secp521r1_fe x;
+    secp521r1_fe y;
+    secp521r1_fe z;
+    int infinity;
+} secp521r1_gej;
+
 /* Compact affine storage (132 bytes = 66B x || 66B y, big-endian). */
 typedef struct {
     unsigned char data[132];
@@ -48,6 +58,17 @@ static void secp521r1_ge_set_gep(secp521r1_ge *r, const secp521r1_gep *a);
 static void secp521r1_gep_double(secp521r1_gep *r, const secp521r1_gep *a);
 static void secp521r1_gep_add(secp521r1_gep *r, const secp521r1_gep *a, const secp521r1_gep *b);
 static void secp521r1_gep_add_ge(secp521r1_gep *r, const secp521r1_gep *a, const secp521r1_ge *b);
+
+static void secp521r1_gej_set_infinity(secp521r1_gej *r);
+static void secp521r1_gej_set_ge(secp521r1_gej *r, const secp521r1_ge *a);
+static void secp521r1_gej_set_gep_var(secp521r1_gej *r, const secp521r1_gep *a);
+static void secp521r1_gep_set_gej_var(secp521r1_gep *r, const secp521r1_gej *a);
+static void secp521r1_ge_set_gej_var(secp521r1_ge *r, const secp521r1_gej *a);
+static int secp521r1_gej_is_infinity(const secp521r1_gej *a);
+static int secp521r1_gej_eq_x_var(const secp521r1_fe *x, const secp521r1_gej *a);
+static void secp521r1_gej_double_var(secp521r1_gej *r, const secp521r1_gej *a);
+static void secp521r1_gej_add_var(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_gej *b);
+static void secp521r1_gej_add_ge_var(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_ge *b);
 
 static void secp521r1_ge_to_storage(secp521r1_ge_storage *r, const secp521r1_ge *a);
 static void secp521r1_ge_from_storage(secp521r1_ge *r, const secp521r1_ge_storage *a);

@@ -4,6 +4,23 @@
 #include "sha256.h"
 #include "util.h"
 
+#if !defined(SECP521R1_DISABLE_HW_SHA) && defined(__aarch64__) && \
+    (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO))
+#define SECP521R1_SHA256_ARM_CE 1
+#include <arm_neon.h>
+#elif !defined(SECP521R1_DISABLE_HW_SHA) && (defined(__x86_64__) || defined(_M_X64))
+#if defined(__SHA__) && defined(__SSE4_1__)
+#define SECP521R1_SHA256_X86_SHANI 1
+#define SECP521R1_SHA256_X86_SHANI_STATIC 1
+#include <immintrin.h>
+#elif defined(__clang__) || (defined(__GNUC__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 9)))
+#define SECP521R1_SHA256_X86_SHANI 1
+#define SECP521R1_SHA256_X86_SHANI_RUNTIME 1
+#include <cpuid.h>
+#include <immintrin.h>
+#endif
+#endif
+
 static const uint32_t secp521r1_sha256_k[64] = {
     UINT32_C(0x428a2f98), UINT32_C(0x71374491), UINT32_C(0xb5c0fbcf), UINT32_C(0xe9b5dba5),
     UINT32_C(0x3956c25b), UINT32_C(0x59f111f1), UINT32_C(0x923f82a4), UINT32_C(0xab1c5ed5),
@@ -31,7 +48,7 @@ static const uint32_t secp521r1_sha256_k[64] = {
 #define SECP521R1_sig0_32(x) (SECP521R1_ROTR32((x), 7)  ^ SECP521R1_ROTR32((x), 18) ^ ((x) >> 3))
 #define SECP521R1_sig1_32(x) (SECP521R1_ROTR32((x), 17) ^ SECP521R1_ROTR32((x), 19) ^ ((x) >> 10))
 
-static void secp521r1_sha256_transform(uint32_t *s, const unsigned char *chunk) {
+static SECP521R1_INLINE void secp521r1_sha256_transform_c99(uint32_t *s, const unsigned char *chunk) {
     uint32_t w[64];
     uint32_t a = s[0], b = s[1], c = s[2], d = s[3];
     uint32_t e = s[4], f = s[5], g = s[6], h = s[7];
@@ -64,6 +81,183 @@ static void secp521r1_sha256_transform(uint32_t *s, const unsigned char *chunk) 
     s[5] += f;
     s[6] += g;
     s[7] += h;
+}
+
+#if defined(SECP521R1_SHA256_ARM_CE)
+static void secp521r1_sha256_transform_arm_ce(uint32_t *s, const unsigned char *chunk) {
+    uint32x4_t abcd = vld1q_u32(s);
+    uint32x4_t efgh = vld1q_u32(s + 4);
+    uint32x4_t abcd_orig = abcd;
+    uint32x4_t efgh_orig = efgh;
+    uint32x4_t m0, m1, m2, m3;
+
+#if defined(__AARCH64EB__)
+#define SECP521R1_SHA256_ARM_LOAD(p_) vreinterpretq_u32_u8(vld1q_u8((const uint8_t *)(p_)))
+#else
+#define SECP521R1_SHA256_ARM_LOAD(p_) vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8((const uint8_t *)(p_))))
+#endif
+
+#define SECP521R1_SHA256_ARM_ROUND(m_, k_off_) do { \
+    uint32x4_t wk_ = vaddq_u32((m_), vld1q_u32(secp521r1_sha256_k + (k_off_))); \
+    uint32x4_t tmp_ = abcd; \
+    abcd = vsha256hq_u32(abcd, efgh, wk_); \
+    efgh = vsha256h2q_u32(efgh, tmp_, wk_); \
+} while (0)
+
+#define SECP521R1_SHA256_ARM_SCHED(a_, b_, c_, d_) do { \
+    (a_) = vsha256su1q_u32(vsha256su0q_u32((a_), (b_)), (c_), (d_)); \
+} while (0)
+
+    m0 = SECP521R1_SHA256_ARM_LOAD(chunk + 0);
+    m1 = SECP521R1_SHA256_ARM_LOAD(chunk + 16);
+    m2 = SECP521R1_SHA256_ARM_LOAD(chunk + 32);
+    m3 = SECP521R1_SHA256_ARM_LOAD(chunk + 48);
+
+    SECP521R1_SHA256_ARM_ROUND(m0, 0);  SECP521R1_SHA256_ARM_SCHED(m0, m1, m2, m3);
+    SECP521R1_SHA256_ARM_ROUND(m1, 4);  SECP521R1_SHA256_ARM_SCHED(m1, m2, m3, m0);
+    SECP521R1_SHA256_ARM_ROUND(m2, 8);  SECP521R1_SHA256_ARM_SCHED(m2, m3, m0, m1);
+    SECP521R1_SHA256_ARM_ROUND(m3, 12); SECP521R1_SHA256_ARM_SCHED(m3, m0, m1, m2);
+
+    SECP521R1_SHA256_ARM_ROUND(m0, 16); SECP521R1_SHA256_ARM_SCHED(m0, m1, m2, m3);
+    SECP521R1_SHA256_ARM_ROUND(m1, 20); SECP521R1_SHA256_ARM_SCHED(m1, m2, m3, m0);
+    SECP521R1_SHA256_ARM_ROUND(m2, 24); SECP521R1_SHA256_ARM_SCHED(m2, m3, m0, m1);
+    SECP521R1_SHA256_ARM_ROUND(m3, 28); SECP521R1_SHA256_ARM_SCHED(m3, m0, m1, m2);
+
+    SECP521R1_SHA256_ARM_ROUND(m0, 32); SECP521R1_SHA256_ARM_SCHED(m0, m1, m2, m3);
+    SECP521R1_SHA256_ARM_ROUND(m1, 36); SECP521R1_SHA256_ARM_SCHED(m1, m2, m3, m0);
+    SECP521R1_SHA256_ARM_ROUND(m2, 40); SECP521R1_SHA256_ARM_SCHED(m2, m3, m0, m1);
+    SECP521R1_SHA256_ARM_ROUND(m3, 44); SECP521R1_SHA256_ARM_SCHED(m3, m0, m1, m2);
+
+    SECP521R1_SHA256_ARM_ROUND(m0, 48);
+    SECP521R1_SHA256_ARM_ROUND(m1, 52);
+    SECP521R1_SHA256_ARM_ROUND(m2, 56);
+    SECP521R1_SHA256_ARM_ROUND(m3, 60);
+
+#undef SECP521R1_SHA256_ARM_LOAD
+#undef SECP521R1_SHA256_ARM_ROUND
+#undef SECP521R1_SHA256_ARM_SCHED
+
+    abcd = vaddq_u32(abcd, abcd_orig);
+    efgh = vaddq_u32(efgh, efgh_orig);
+    vst1q_u32(s, abcd);
+    vst1q_u32(s + 4, efgh);
+}
+#endif
+
+#if defined(SECP521R1_SHA256_X86_SHANI)
+#if defined(SECP521R1_SHA256_X86_SHANI_RUNTIME)
+__attribute__((target("sha,sse4.1")))
+#endif
+static void secp521r1_sha256_transform_x86_shani(uint32_t *s, const unsigned char *chunk) {
+    __m128i tmp0 = _mm_loadu_si128((const __m128i *)(const void *)s);
+    __m128i tmp1 = _mm_loadu_si128((const __m128i *)(const void *)(s + 4));
+    __m128i shuf_mask = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+    __m128i abef, cdgh, abef_save, cdgh_save;
+    __m128i msg0, msg1, msg2, msg3;
+
+    /* Arrange state lanes for SHA256RNDS2: abef = [A, B, E, F], cdgh = [C, D, G, H] (MSB to LSB). */
+    tmp0 = _mm_shuffle_epi32(tmp0, 0x1B);
+    tmp1 = _mm_shuffle_epi32(tmp1, 0x1B);
+    abef = _mm_unpackhi_epi64(tmp1, tmp0);
+    cdgh = _mm_unpacklo_epi64(tmp1, tmp0);
+    abef_save = abef;
+    cdgh_save = cdgh;
+
+    msg0 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(chunk + 0)), shuf_mask);
+    msg1 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(chunk + 16)), shuf_mask);
+    msg2 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(chunk + 32)), shuf_mask);
+    msg3 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(chunk + 48)), shuf_mask);
+
+#define SECP521R1_SHA256_SHANI_ROUND(m_, k_off_) do { \
+    __m128i wk_ = _mm_add_epi32((m_), _mm_loadu_si128((const __m128i *)(const void *)(secp521r1_sha256_k + (k_off_)))); \
+    cdgh = _mm_sha256rnds2_epu32(cdgh, abef, wk_); \
+    wk_ = _mm_shuffle_epi32(wk_, 0x0E); \
+    abef = _mm_sha256rnds2_epu32(abef, cdgh, wk_); \
+} while (0)
+
+#define SECP521R1_SHA256_SHANI_SCHED(a_, b_, c_, d_) do { \
+    __m128i t_ = _mm_sha256msg1_epu32((a_), (b_)); \
+    t_ = _mm_add_epi32(t_, _mm_alignr_epi8((d_), (c_), 4)); \
+    (a_) = _mm_sha256msg2_epu32(t_, (d_)); \
+} while (0)
+
+    SECP521R1_SHA256_SHANI_ROUND(msg0, 0);  SECP521R1_SHA256_SHANI_SCHED(msg0, msg1, msg2, msg3);
+    SECP521R1_SHA256_SHANI_ROUND(msg1, 4);  SECP521R1_SHA256_SHANI_SCHED(msg1, msg2, msg3, msg0);
+    SECP521R1_SHA256_SHANI_ROUND(msg2, 8);  SECP521R1_SHA256_SHANI_SCHED(msg2, msg3, msg0, msg1);
+    SECP521R1_SHA256_SHANI_ROUND(msg3, 12); SECP521R1_SHA256_SHANI_SCHED(msg3, msg0, msg1, msg2);
+
+    SECP521R1_SHA256_SHANI_ROUND(msg0, 16); SECP521R1_SHA256_SHANI_SCHED(msg0, msg1, msg2, msg3);
+    SECP521R1_SHA256_SHANI_ROUND(msg1, 20); SECP521R1_SHA256_SHANI_SCHED(msg1, msg2, msg3, msg0);
+    SECP521R1_SHA256_SHANI_ROUND(msg2, 24); SECP521R1_SHA256_SHANI_SCHED(msg2, msg3, msg0, msg1);
+    SECP521R1_SHA256_SHANI_ROUND(msg3, 28); SECP521R1_SHA256_SHANI_SCHED(msg3, msg0, msg1, msg2);
+
+    SECP521R1_SHA256_SHANI_ROUND(msg0, 32); SECP521R1_SHA256_SHANI_SCHED(msg0, msg1, msg2, msg3);
+    SECP521R1_SHA256_SHANI_ROUND(msg1, 36); SECP521R1_SHA256_SHANI_SCHED(msg1, msg2, msg3, msg0);
+    SECP521R1_SHA256_SHANI_ROUND(msg2, 40); SECP521R1_SHA256_SHANI_SCHED(msg2, msg3, msg0, msg1);
+    SECP521R1_SHA256_SHANI_ROUND(msg3, 44); SECP521R1_SHA256_SHANI_SCHED(msg3, msg0, msg1, msg2);
+
+    SECP521R1_SHA256_SHANI_ROUND(msg0, 48);
+    SECP521R1_SHA256_SHANI_ROUND(msg1, 52);
+    SECP521R1_SHA256_SHANI_ROUND(msg2, 56);
+    SECP521R1_SHA256_SHANI_ROUND(msg3, 60);
+
+#undef SECP521R1_SHA256_SHANI_ROUND
+#undef SECP521R1_SHA256_SHANI_SCHED
+
+    abef = _mm_add_epi32(abef, abef_save);
+    cdgh = _mm_add_epi32(cdgh, cdgh_save);
+    tmp0 = _mm_shuffle_epi32(_mm_unpackhi_epi64(cdgh, abef), 0x1B);
+    tmp1 = _mm_shuffle_epi32(_mm_unpacklo_epi64(cdgh, abef), 0x1B);
+    _mm_storeu_si128((__m128i *)(void *)s, tmp0);
+    _mm_storeu_si128((__m128i *)(void *)(s + 4), tmp1);
+}
+
+#if defined(SECP521R1_SHA256_X86_SHANI_RUNTIME)
+static int secp521r1_sha256_x86_has_shani(void) {
+    static int cached = 0;
+#if defined(__ATOMIC_RELAXED)
+    int flag = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+#else
+    int flag = cached;
+#endif
+    if (SECP521R1_EXPECT(flag == 0, 0)) {
+        unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+        int supported = 0;
+        if (__get_cpuid_max(0, NULL) >= 7U) {
+            __cpuid(1, eax, ebx, ecx, edx);
+            if ((ecx & (1U << 9)) != 0 && (ecx & (1U << 19)) != 0) {
+                __cpuid_count(7, 0, eax, ebx, ecx, edx);
+                if ((ebx & (1U << 29)) != 0) {
+                    supported = 1;
+                }
+            }
+        }
+        flag = supported ? 1 : -1;
+#if defined(__ATOMIC_RELAXED)
+        __atomic_store_n(&cached, flag, __ATOMIC_RELAXED);
+#else
+        cached = flag;
+#endif
+    }
+    return flag > 0;
+}
+#endif
+#endif
+
+static void secp521r1_sha256_transform(uint32_t *s, const unsigned char *chunk) {
+#if defined(SECP521R1_SHA256_ARM_CE)
+    secp521r1_sha256_transform_arm_ce(s, chunk);
+#elif defined(SECP521R1_SHA256_X86_SHANI_STATIC)
+    secp521r1_sha256_transform_x86_shani(s, chunk);
+#elif defined(SECP521R1_SHA256_X86_SHANI_RUNTIME)
+    if (secp521r1_sha256_x86_has_shani()) {
+        secp521r1_sha256_transform_x86_shani(s, chunk);
+    } else {
+        secp521r1_sha256_transform_c99(s, chunk);
+    }
+#else
+    secp521r1_sha256_transform_c99(s, chunk);
+#endif
 }
 
 static void secp521r1_sha256_initialize(secp521r1_sha256 *hash) {

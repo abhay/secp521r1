@@ -182,7 +182,7 @@ int secp521r1_schnorrsig_sign_custom(const secp521r1_context *ctx, unsigned char
 
 int secp521r1_schnorrsig_verify(const secp521r1_context *ctx, const unsigned char *sig132, const unsigned char *msg, size_t msglen, const secp521r1_xonly_pubkey *pubkey) {
     secp521r1_scalar s, e;
-    secp521r1_gep rj, pkj;
+    secp521r1_gej rj, pkj;
     secp521r1_ge pk, r;
     secp521r1_fe rx;
     unsigned char buf[66];
@@ -209,17 +209,18 @@ int secp521r1_schnorrsig_verify(const secp521r1_context *ctx, const unsigned cha
 
     /* R = s * G - e * P */
     secp521r1_scalar_negate(&e, &e);
-    secp521r1_gep_set_ge(&pkj, &pk);
-    secp521r1_ecmult(&rj, &pkj, &e, &s);
+    secp521r1_gej_set_ge(&pkj, &pk);
+    secp521r1_ecmult_gej_var(&rj, &pkj, &e, &s);
 
-    if (secp521r1_gep_is_infinity(&rj)) {
+    if (secp521r1_gej_is_infinity(&rj)) {
         return 0;
     }
-    secp521r1_ge_set_gep(&r, &rj);
-    if (secp521r1_fe_is_odd(&r.y)) {
+    /* Fast rejection of invalid signatures without a field inversion. */
+    if (!secp521r1_gej_eq_x_var(&rx, &rj)) {
         return 0;
     }
-    return secp521r1_fe_equal(&r.x, &rx);
+    secp521r1_ge_set_gej_var(&r, &rj);
+    return !secp521r1_fe_is_odd(&r.y);
 }
 
 #endif /* SECP521R1_MODULE_SCHNORRSIG_MAIN_H */

@@ -183,10 +183,11 @@ static int secp521r1_ecdsa_sig_serialize(unsigned char *sig, size_t *size, const
 static int secp521r1_ecdsa_sig_verify(const secp521r1_scalar *sigr, const secp521r1_scalar *sigs, const secp521r1_ge *pubkey, const secp521r1_scalar *message) {
     unsigned char c[66];
     secp521r1_scalar sn, u1, u2;
-    secp521r1_gep pubkeyp, pr;
-    secp521r1_ge pr_aff;
-    secp521r1_scalar xr;
-    int overflow = 0;
+    secp521r1_gej pubkeyj, pr;
+    secp521r1_fe rx;
+    uint64_t sum[9];
+    uint64_t carry = 0;
+    int i;
 
     if (secp521r1_scalar_is_zero(sigr) || secp521r1_scalar_is_zero(sigs)) {
         return 0;
@@ -199,16 +200,38 @@ static int secp521r1_ecdsa_sig_verify(const secp521r1_scalar *sigr, const secp52
     secp521r1_scalar_mul(&u1, &sn, message);
     secp521r1_scalar_mul(&u2, &sn, sigr);
 
-    secp521r1_gep_set_ge(&pubkeyp, pubkey);
-    secp521r1_ecmult(&pr, &pubkeyp, &u2, &u1);
-    if (secp521r1_gep_is_infinity(&pr)) {
+    secp521r1_gej_set_ge(&pubkeyj, pubkey);
+    secp521r1_ecmult_gej_var(&pr, &pubkeyj, &u2, &u1);
+    if (secp521r1_gej_is_infinity(&pr)) {
         return 0;
     }
 
-    secp521r1_ge_set_gep(&pr_aff, &pr);
-    secp521r1_fe_get_b66(c, &pr_aff.x);
-    secp521r1_scalar_set_b66(&xr, c, &overflow);
-    return secp521r1_scalar_eq(&xr, sigr);
+    /* Zero-inversion check matching Secp521r1.Jacobian.ecdsa_jac_x_check_iff:
+     * (X / Z^2) mod n == r  iff  X == r * Z^2  or  (r + n < p and X == (r + n) * Z^2). */
+    secp521r1_scalar_get_b66(c, sigr);
+    if (secp521r1_fe_set_b66_limit(&rx, c) && secp521r1_gej_eq_x_var(&rx, &pr)) {
+        return 1;
+    }
+
+    /* Rare overflow case: r + n < p (probability ~2^-261 on NIST P-521). */
+    for (i = 0; i < 9; i++) {
+        secp521r1_uint128 acc = secp521r1_u128_from_u64(sigr->d[i]);
+        acc = secp521r1_u128_add_u64(acc, SECP521R1_N[i]);
+        acc = secp521r1_u128_add_u64(acc, carry);
+        sum[i] = secp521r1_u128_lo(acc);
+        carry = secp521r1_u128_hi(acc);
+    }
+    if (carry == 0 && sum[8] <= 0x1ffULL) {
+        c[0] = (unsigned char)(sum[8] >> 8);
+        c[1] = (unsigned char)(sum[8] & 0xffU);
+        for (i = 0; i < 8; i++) {
+            secp521r1_write_be64(c + 2 + (size_t)(7 - i) * 8, sum[i]);
+        }
+        if (secp521r1_fe_set_b66_limit(&rx, c) && secp521r1_gej_eq_x_var(&rx, &pr)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int secp521r1_ecdsa_sig_sign(const secp521r1_ecmult_gen_context *ctx, secp521r1_scalar *sigr, secp521r1_scalar *sigs, const secp521r1_scalar *seckey, const secp521r1_scalar *message, const secp521r1_scalar *nonce, int *recid) {

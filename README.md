@@ -21,7 +21,9 @@ The Lean 4 package in `proofs/` depends only on standard Lean 4 core. It compile
 - `proofs/Secp521r1Proofs/Scalar.lean`: $\mathbb{Z}_n$ arithmetic in 9x64-bit limbs using $c = 2^{521} - n < 2^{259}$. Proves limb encodings for $n$, $c$, and $\lfloor n/2 \rfloor$, double-fold 1042-bit reduction (`reduce1042_correct`, `scalarMul_reduce1042_exact`), 66-byte and 64-byte decoding, modular add/neg, low-$s$ canonicalization, Fermat inversion, generator blinding cancellation, and RFC 6979 `bits2int` for P-521.
 - `proofs/Secp521r1Proofs/Prime.lean`: 519-step Lucas-Lehmer primality proof for $p = 2^{521} - 1$ (`P_prime`), Fermat's Little Theorem and `feInvNat` inverse correctness, Euler's criterion mod $p$, non-squareness of $Z = -4$, and soundness/completeness of `feSqrtNat`.
 - `proofs/Secp521r1Proofs/Group.lean`: P-521 curve constants ($b, G_x, G_y$) and generator membership, Renes-Costello-Batina (2015) complete projective formulas (`rcbAdd`, `rcbAddMixed`, `rcbDbl`), 4-tooth comb decomposition and 15-point table subset-sum consistency, 4-bit fixed-window and 5-bit wNAF step invariants, RFC 9380 SWU ($Z = -4$) constants and inversion algebra, and ElligatorSwift top-7-bit roundtrips.
-- `proofs/Secp521r1Proofs/RCB.lean` and `proofs/Secp521r1Proofs/CombWitness.lean`: universal `∀ P Q` equivalence for `rcbAdd`, `rcbAddMixed`, and `rcbDbl` (curve closure, projective congruence, infinity/negation/doubling cases, and agreement with the affine P-521 group law), plus kernel verification of the 3 non-trivial comb basis points (`comb[2] = 2^131 * G`, `comb[4] = 2^262 * G`, `comb[8] = 2^393 * G`).
+- `proofs/Secp521r1Proofs/RCB.lean` and `proofs/Secp521r1Proofs/CombWitness.lean`: universal `∀ P Q` equivalence for `rcbAdd`, `rcbAddMixed`, and `rcbDbl` (curve closure, projective congruence, infinity/negation/doubling cases, and agreement with the affine P-521 group law), plus kernel verification of the 4-tooth comb basis points.
+- `proofs/Secp521r1Proofs/Comb8.lean` and `proofs/Secp521r1Proofs/Comb8Witness.lean`: 8-tooth signed comb (`d = 66`, 128 precomputed points) scalar recoding (`2s - (2^528 - 1) ≡ a mod n`), 462-step doubling chain for all 7 non-trivial tooth basis points (`2^{66j} G`), kernel verification of all 128 signed comb entries, and all 32 precomputed affine odd multiples of `G` (`1G, 3G, ..., 63G`) for width-7 wNAF verification.
+- `proofs/Secp521r1Proofs/Jacobian.lean`: non-existence of 2-torsion on NIST P-521 via 521-step Frobenius polynomial reduction, universal `∀ P Q` equivalence of Jacobian `a = -3` doubling (`dbl-2001-b`, 3M+5S), mixed addition (`madd-2007-bl`, 7M+4S), full addition (`add-2007-bl`, 11M+5S), and global-Z rescaling against RCB projective formulas, plus soundness/completeness of zero-inversion ECDSA Jacobian X-coordinate verification (`ecdsa_jac_x_check_iff`).
 - `proofs/Secp521r1Proofs/SWU.lean`: universal `∀ u` soundness (`swuMap_onCurve`) and preimage completeness (`swuMap_preimage_complete`) for RFC 9380 Simplified SWU over P-521 with $Z = -4$.
 - `proofs/Secp521r1Proofs/DER.lean`: canonical ASN.1 DER encode/decode for P-521 ECDSA signatures (both short-form `< 128` and long-form `0x81 <len>` SEQUENCE lengths), with universal length bounds (`8..139`), roundtrip (`derDecode_derEncode`), and non-malleability (`derEncode_derDecode`).
 - `proofs/Secp521r1Proofs/Hash.lean`: pure Lean 4 SHA-512, tagged SHA-512, HMAC-SHA-512, and RFC 6979 P-521 deterministic nonce generation, with length/range proofs and kernel-checked NIST FIPS 180-4, RFC 4231, and RFC 6979 Appendix A.2.7 vectors.
@@ -38,7 +40,7 @@ Zero-dependency strict ISO C99 library built with `-Wall -Wextra -Wpedantic -Wsh
 
 Modules in `include/` and `src/`:
 
-- **Core P-521 & ECDSA** (`secp521r1.h`): 9x58-bit field arithmetic, 9x64-bit scalar arithmetic, complete RCB projective formulas, blinded constant-time 4-tooth comb `ecmult_gen`, RFC 6979 HMAC-SHA-512 signing, low-$s$ canonicalization, strict ASN.1 DER codec, and tagged SHA-512.
+- **Core P-521 & ECDSA** (`secp521r1.h`): 9x58-bit field arithmetic, 9x64-bit scalar arithmetic, complete RCB projective formulas for constant-time secret-key paths, blinded constant-time 8-tooth signed comb `ecmult_gen` (128 Lean-emitted points), variable-time Jacobian `a = -3` Shamir verification (3M+5S doublings, 7M+4S mixed adds, 32 Lean-emitted affine odd multiples of `G`, zero-inversion ECDSA verification), RFC 6979 HMAC-SHA-512 signing, low-$s$ canonicalization, strict ASN.1 DER codec, and hardware-accelerated SHA-256/SHA-512 (ARMv8 Crypto Extensions and x86_64 SHA-NI with runtime CPUID dispatch, plus pure C99 fallback via `-DSECP521R1_ENABLE_HW_SHA=OFF`).
 - **P-521 protocol modules**: ECDH (`secp521r1_ecdh.h`), ECDSA recovery (`secp521r1_recovery.h`), x-only keys & keypairs (`secp521r1_extrakeys.h`), Schnorr (`secp521r1_schnorrsig.h`), MuSig2 (`secp521r1_musig.h`), Silent Payments (`secp521r1_silentpayments.h`), and ElligatorSwift (`secp521r1_ellswift.h`).
 - **Bitcoin Cryptography Upgrade modules**: BIP-32 over P-521 (`secp521r1_bip32.h`), P2MR script trees & quantum Tripwire (`secp521r1_p2mr.h`), and SHRINCS + concatenated hybrid SHRINCS/P-521 PQC leaf verification (`secp521r1_shrincs.h`).
 
@@ -51,10 +53,11 @@ cd proofs
 lake build
 ```
 
-Verify zero placeholders or custom axioms slipped into the proofs:
+Audit zero placeholders, custom axioms, and oracle parity:
 
 ```sh
-grep -rnE '\b(sorry|admit|axiom|native_decide)\b' proofs/Secp521r1Proofs proofs/Main.lean proofs/EmitC.lean
+python3 scripts/audit_proofs.py
+python3 scripts/check_generated.py
 ```
 
 Build the C99 library, tests, benchmarks, and constant-time timing harness, then run CTest and check codegen sync:

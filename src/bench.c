@@ -65,6 +65,12 @@ int main(void) {
     if (!secp521r1_ec_pubkey_create(ctx, &pk, sk)) return 1;
     if (!secp521r1_ecdsa_sign(ctx, &esig, msg64, sk, NULL, NULL)) return 1;
 
+    /* Warm up CPU frequency scaling before timing the first benchmark. */
+    for (i = 0; i < 64; i++) {
+        secp521r1_pubkey tmp;
+        if (!secp521r1_ec_pubkey_create(ctx, &tmp, sk)) return 1;
+    }
+
     printf("libsecp521r1 Benchmark Suite\n");
     printf("------------------------------------------------------------------------\n");
 

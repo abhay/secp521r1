@@ -33,7 +33,7 @@ static void secp521r1_scalar_negate(secp521r1_scalar *r, const secp521r1_scalar 
 static int secp521r1_scalar_is_zero(const secp521r1_scalar *a);
 static int secp521r1_scalar_is_high(const secp521r1_scalar *a);
 static int secp521r1_scalar_cond_negate(secp521r1_scalar *r, int flag);
-static int secp521r1_scalar_eq(const secp521r1_scalar *a, const secp521r1_scalar *b);
+static SECP521R1_INLINE int secp521r1_scalar_eq(const secp521r1_scalar *a, const secp521r1_scalar *b);
 static void secp521r1_scalar_cmov(secp521r1_scalar *r, const secp521r1_scalar *a, int flag);
 
 #endif /* SECP521R1_SCALAR_H */

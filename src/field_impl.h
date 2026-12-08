@@ -197,13 +197,13 @@ static void secp521r1_fe_get_b66(unsigned char *r, const secp521r1_fe *a) {
 static void secp521r1_fe_negate(secp521r1_fe *r, const secp521r1_fe *a) {
     secp521r1_fe t = *a;
     int i;
-    secp521r1_fe_normalize(&t);
-    /* p - t: since p has MASK58 in limbs 0..7 and MASK57 in limb 8,
-     * no borrow can occur. */
+    secp521r1_fe_normalize_weak(&t);
+    /* After normalize_weak, t.n[0] < 2^58, t.n[1] <= 2^58, t.n[2..7] < 2^58, t.n[8] < 2^57.
+     * Subtracting from 2*p = (2*MASK58, ..., 2*MASK58, 2*MASK57) never underflows. */
     for (i = 0; i < 8; i++) {
-        r->n[i] = SECP521R1_FE_MASK58 - t.n[i];
+        r->n[i] = (2ULL * SECP521R1_FE_MASK58) - t.n[i];
     }
-    r->n[8] = SECP521R1_FE_MASK57 - t.n[8];
+    r->n[8] = (2ULL * SECP521R1_FE_MASK57) - t.n[8];
     secp521r1_fe_normalize_weak(r);
 }
 
@@ -216,10 +216,14 @@ static void secp521r1_fe_add(secp521r1_fe *r, const secp521r1_fe *a) {
 }
 
 static void secp521r1_fe_sub(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b) {
-    secp521r1_fe nb;
-    secp521r1_fe_negate(&nb, b);
-    *r = *a;
-    secp521r1_fe_add(r, &nb);
+    secp521r1_fe tb = *b;
+    int i;
+    secp521r1_fe_normalize_weak(&tb);
+    for (i = 0; i < 8; i++) {
+        r->n[i] = a->n[i] + ((2ULL * SECP521R1_FE_MASK58) - tb.n[i]);
+    }
+    r->n[8] = a->n[8] + ((2ULL * SECP521R1_FE_MASK57) - tb.n[8]);
+    secp521r1_fe_normalize_weak(r);
 }
 
 static void secp521r1_fe_mul_int(secp521r1_fe *r, int a) {

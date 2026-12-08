@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lean-proofs:
+    name: Lean 4 Proofs & Codegen
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.elan/toolchains
+          key: ${{ runner.os }}-elan-${{ hashFiles('proofs/lean-toolchain') }}
+
+      - uses: actions/cache@v6
+        with:
+          path: proofs/.lake
+          key: ${{ runner.os }}-lake-${{ hashFiles('proofs/lean-toolchain', 'proofs/lakefile.toml', 'proofs/lake-manifest.json', 'proofs/**/*.lean') }}
+          restore-keys: |
+            ${{ runner.os }}-lake-${{ hashFiles('proofs/lean-toolchain', 'proofs/lakefile.toml', 'proofs/lake-manifest.json') }}-
+
+      - name: Install elan
+        run: |
+          curl https://elan.lean-lang.org/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build proofs
+        working-directory: proofs
+        run: lake build
+
+      - name: Audit proofs, axioms, and oracle
+        run: python3 scripts/audit_proofs.py
+
+      - name: Verify generated C header
+        run: python3 scripts/check_generated.py
+
+  c99:
+    name: C99 (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            valgrind: true
+            cross_verify: true
+            ct_test: false
+          - name: macos-arm64
+            os: macos-latest
+            valgrind: false
+            cross_verify: false
+            ct_test: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and test Release (HW SHA on)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSECP521R1_ENABLE_HW_SHA=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Build and test Release (pure C99 SHA fallback)
+        run: |
+          cmake -S . -B build-sw -DCMAKE_BUILD_TYPE=Release -DSECP521R1_ENABLE_HW_SHA=OFF
+          cmake --build build-sw --parallel
+          ctest --test-dir build-sw --output-on-failure
+
+      - name: Build and test ASan + UBSan
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-san --parallel
+          ctest --test-dir build-san --output-on-failure
+
+      - name: Valgrind check
+        if: matrix.valgrind
+        run: |
+          sudo apt-get update && sudo apt-get install -y valgrind
+          valgrind --error-exitcode=1 --leak-check=full ./build/secp521r1_tests
+
+      - name: Cross-verify against OpenSSL and Python
+        if: matrix.cross_verify
+        run: python3 scripts/cross_verify.py
+
+      - name: Constant-time Welch's t-test
+        if: matrix.ct_test
+        run: ./build/secp521r1_ct_test 400
+
+      - name: Benchmark smoke run
+        run: ./build/secp521r1_bench

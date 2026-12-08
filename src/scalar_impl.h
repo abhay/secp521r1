@@ -422,7 +422,7 @@ static int secp521r1_scalar_cond_negate(secp521r1_scalar *r, int flag) {
     return flag ? -1 : 1;
 }
 
-static int secp521r1_scalar_eq(const secp521r1_scalar *a, const secp521r1_scalar *b) {
+static SECP521R1_INLINE int secp521r1_scalar_eq(const secp521r1_scalar *a, const secp521r1_scalar *b) {
     uint64_t diff = 0;
     int i;
     for (i = 0; i < 9; i++) {

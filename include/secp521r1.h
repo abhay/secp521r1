@@ -39,7 +39,9 @@ extern "C" {
 #endif
 
 #ifndef SECP521R1_ARG_NONNULL
-# if defined(__GNUC__) && (__GNUC__ >= 4)
+/* Disable nonnull attribute during library build so compilers cannot optimize away
+ * runtime ARG_CHECK(ptr != NULL) guards (or reject them with -Werror=nonnull-compare). */
+# if !defined(SECP521R1_BUILD) && defined(__GNUC__) && (__GNUC__ >= 4)
 #  define SECP521R1_ARG_NONNULL(_x) __attribute__ ((__nonnull__(_x)))
 # else
 #  define SECP521R1_ARG_NONNULL(_x)

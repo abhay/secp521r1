@@ -343,6 +343,30 @@ static void test_rfc6979_and_ecdsa(const secp521r1_context *ctx) {
         CHECK(secp521r1_ecdsa_signature_parse_der(ctx, &sig2, bad_trailing, sizeof(bad_trailing)) == 0);
     }
 
+    /* Synthetic valid ECDSA signature where R.x = n + 1 >= n (r = 1, s = 1, z = 1, Q = R - G).
+     * Exercises the rare r + n < p branch of zero-inversion Jacobian ECDSA verification. */
+    {
+        unsigned char q_bytes[67];
+        unsigned char z_one[64];
+        unsigned char ovf_compact[132];
+        secp521r1_pubkey ovf_pk;
+        secp521r1_ecdsa_signature ovf_sig;
+
+        hex_to_bytes(q_bytes,
+            "0300dc885f05e8f01fbc0b4e61904e587e424ed684b11e547c5e89e389482f2f96"
+            "fa7f92f6cb7400b908a04145fbd12af54b5aa729a8a723f900353ec5e49e2d0afdf8", 67);
+        CHECK(secp521r1_ec_pubkey_parse(ctx, &ovf_pk, q_bytes, sizeof(q_bytes)) == 1);
+        memset(z_one, 0, sizeof(z_one));
+        z_one[63] = 0x01;
+        memset(ovf_compact, 0, sizeof(ovf_compact));
+        ovf_compact[65] = 0x01;
+        ovf_compact[131] = 0x01;
+        CHECK(secp521r1_ecdsa_signature_parse_compact(ctx, &ovf_sig, ovf_compact) == 1);
+        CHECK(secp521r1_ecdsa_verify(ctx, &ovf_sig, z_one, &ovf_pk) == 1);
+        z_one[63] = 0x02;
+        CHECK(secp521r1_ecdsa_verify(ctx, &ovf_sig, z_one, &ovf_pk) == 0);
+    }
+
     printf("[PASS] RFC 6979 A.2.7, ECDSA, low-S & strict DER\n");
 }
 
