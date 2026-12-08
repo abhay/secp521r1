@@ -78,101 +78,10 @@ static unsigned int secp521r1_scalar_get_bits_var(const secp521r1_scalar *a, uns
     return secp521r1_scalar_get_bits(a, offset, count);
 }
 
-/* Reduce a 1042-bit (17-limb) value p[0..16] modulo n in constant time.
- * Uses 2^521 == c (mod n) where c is 259 bits (5 limbs). */
-static void secp521r1_scalar_reduce_1042(secp521r1_scalar *r, const uint64_t p[17]) {
-    uint64_t hi[9];
-    uint64_t t[14];
-    uint64_t hi2[5];
-    uint64_t u[10];
-    int i, j;
-
-    /* Extract hi = p >> 521 (at most 521 bits -> 9 limbs). */
-    for (i = 0; i < 8; i++) {
-        hi[i] = (p[8 + i] >> 9) | (p[9 + i] << 55);
-    }
-    hi[8] = p[16] >> 9;
-
-    /* t = p_lo + hi * c (at most 521 + 259 + 1 = 781 bits -> 13 limbs, 14 for safety). */
-    for (i = 0; i < 8; i++) {
-        t[i] = p[i];
-    }
-    t[8] = p[8] & 0x1ffULL;
-    for (i = 9; i < 14; i++) {
-        t[i] = 0;
-    }
-
-    for (i = 0; i < 9; i++) {
-        uint64_t carry = 0;
-        for (j = 0; j < 5; j++) {
-            secp521r1_uint128 acc = secp521r1_u128_mul(hi[i], SECP521R1_N_C[j]);
-            acc = secp521r1_u128_add_u64(acc, t[i + j]);
-            acc = secp521r1_u128_add_u64(acc, carry);
-            t[i + j] = secp521r1_u128_lo(acc);
-            carry = secp521r1_u128_hi(acc);
-        }
-        for (j = i + 5; j < 14; j++) {
-            uint64_t sum = t[j] + carry;
-            carry = (sum < t[j]) ? 1ULL : 0ULL;
-            t[j] = sum;
-        }
-    }
-
-    /* Extract hi2 = t >> 521 (at most 260 bits -> 5 limbs). */
-    for (i = 0; i < 5; i++) {
-        hi2[i] = (t[8 + i] >> 9) | (t[9 + i] << 55);
-    }
-
-    /* u = t_lo + hi2 * c (< 2^521 + 2^260 * 2^259 < 2^521 + n < 3*n). */
-    for (i = 0; i < 8; i++) {
-        u[i] = t[i];
-    }
-    u[8] = t[8] & 0x1ffULL;
-    u[9] = 0;
-
-    for (i = 0; i < 5; i++) {
-        uint64_t carry = 0;
-        for (j = 0; j < 5; j++) {
-            secp521r1_uint128 acc = secp521r1_u128_mul(hi2[i], SECP521R1_N_C[j]);
-            acc = secp521r1_u128_add_u64(acc, u[i + j]);
-            acc = secp521r1_u128_add_u64(acc, carry);
-            u[i + j] = secp521r1_u128_lo(acc);
-            carry = secp521r1_u128_hi(acc);
-        }
-        for (j = i + 5; j < 10; j++) {
-            uint64_t sum = u[j] + carry;
-            carry = (sum < u[j]) ? 1ULL : 0ULL;
-            u[j] = sum;
-        }
-    }
-
-    /* Fold any remaining bits >= 521 (u[8] >> 9) once more: at most 1 or 2. */
-    {
-        uint64_t top = (u[8] >> 9) | (u[9] << 55);
-        uint64_t carry = 0;
-        u[8] &= 0x1ffULL;
-        for (j = 0; j < 5; j++) {
-            secp521r1_uint128 acc = secp521r1_u128_mul(top, SECP521R1_N_C[j]);
-            acc = secp521r1_u128_add_u64(acc, u[j]);
-            acc = secp521r1_u128_add_u64(acc, carry);
-            u[j] = secp521r1_u128_lo(acc);
-            carry = secp521r1_u128_hi(acc);
-        }
-        for (j = 5; j < 9; j++) {
-            uint64_t sum = u[j] + carry;
-            carry = (sum < u[j]) ? 1ULL : 0ULL;
-            u[j] = sum;
-        }
-    }
-
-    /* Now u < 2^521 + 2*c < 2*n. At most two conditional subtractions of n. */
-    secp521r1_scalar_csub_n(u, secp521r1_scalar_check_overflow_limbs(u));
-    secp521r1_scalar_csub_n(u, secp521r1_scalar_check_overflow_limbs(u));
-
-    for (i = 0; i < 9; i++) {
-        r->d[i] = u[i];
-    }
-}
+/* Lean-extracted 9x64 scalar reduction, multiplication, and symmetric squaring. */
+#define SECP521R1_ARITH_IMPL_SCALAR
+#include "arith_generated.h"
+#undef SECP521R1_ARITH_IMPL_SCALAR
 
 static void secp521r1_scalar_set_b66(secp521r1_scalar *r, const unsigned char *bin, int *overflow) {
     uint64_t w[9];
@@ -277,36 +186,6 @@ static int secp521r1_scalar_add(secp521r1_scalar *r, const secp521r1_scalar *a, 
     return ov;
 }
 
-static void secp521r1_scalar_mul(secp521r1_scalar *r, const secp521r1_scalar *a, const secp521r1_scalar *b) {
-    uint64_t p[17];
-    int i, j;
-
-    memset(p, 0, sizeof(p));
-    for (i = 0; i < 9; i++) {
-        uint64_t carry = 0;
-        for (j = 0; j < 9; j++) {
-            secp521r1_uint128 acc;
-            if (i + j >= 17) {
-                /* d[8] < 512, so a->d[8] * b->d[8] < 2^18 fits in p[16]. */
-                continue;
-            }
-            acc = secp521r1_u128_mul(a->d[i], b->d[j]);
-            acc = secp521r1_u128_add_u64(acc, p[i + j]);
-            acc = secp521r1_u128_add_u64(acc, carry);
-            p[i + j] = secp521r1_u128_lo(acc);
-            carry = secp521r1_u128_hi(acc);
-        }
-        if (i + 9 < 17) {
-            p[i + 9] += carry;
-        }
-    }
-    secp521r1_scalar_reduce_1042(r, p);
-}
-
-static void secp521r1_scalar_sqr(secp521r1_scalar *r, const secp521r1_scalar *a) {
-    secp521r1_scalar_mul(r, a, a);
-}
-
 /* Constant-time inversion mod n: a^(n - 2) mod n via 4-bit fixed-window exponentiation.
  * n - 2 has 260 leading 1-bits, so we compute a^(2^260 - 1) in 260 squarings + 11 muls,
  * then process the remaining 261 bits (bits 260..0) in 4-bit windows with constant-time table lookup. */
@@ -373,6 +252,143 @@ static void secp521r1_scalar_inverse(secp521r1_scalar *r, const secp521r1_scalar
 
     *r = acc;
     secp521r1_memclear_explicit(tbl, sizeof(tbl));
+}
+
+static int secp521r1_scalar_limbs_is_zero(const uint64_t a[9]) {
+    return (a[0] | a[1] | a[2] | a[3] | a[4] | a[5] | a[6] | a[7] | a[8]) == 0ULL;
+}
+
+static int secp521r1_scalar_limbs_is_one(const uint64_t a[9]) {
+    return a[0] == 1ULL && (a[1] | a[2] | a[3] | a[4] | a[5] | a[6] | a[7] | a[8]) == 0ULL;
+}
+
+static int secp521r1_scalar_limbs_gte(const uint64_t a[9], const uint64_t b[9]) {
+    int i;
+    for (i = 8; i >= 0; i--) {
+        if (a[i] != b[i]) {
+            return a[i] > b[i];
+        }
+    }
+    return 1;
+}
+
+static void secp521r1_scalar_limbs_rshift1(uint64_t a[9]) {
+    int i;
+    for (i = 0; i < 8; i++) {
+        a[i] = (a[i] >> 1) | (a[i + 1] << 63);
+    }
+    a[8] >>= 1;
+}
+
+static void secp521r1_scalar_limbs_sub_assign(uint64_t a[9], const uint64_t b[9]) {
+    uint64_t borrow = 0;
+    int i;
+    for (i = 0; i < 9; i++) {
+        uint64_t ai = a[i];
+        uint64_t bi = b[i];
+        uint64_t d1 = ai - bi;
+        uint64_t b1 = (ai < bi) ? 1ULL : 0ULL;
+        uint64_t d2 = d1 - borrow;
+        uint64_t b2 = (d1 < borrow) ? 1ULL : 0ULL;
+        a[i] = d2;
+        borrow = b1 + b2;
+    }
+}
+
+/* Exact mirror of Secp521r1.ScalarInvVar.modHalfN: x / 2 mod n (n odd, x < n). */
+static void secp521r1_scalar_mod_half_n(uint64_t x[9]) {
+    if ((x[0] & 1ULL) != 0ULL) {
+        uint64_t carry = 0;
+        int i;
+        for (i = 0; i < 9; i++) {
+            uint64_t s1 = x[i] + SECP521R1_N[i];
+            uint64_t c1 = (s1 < x[i]) ? 1ULL : 0ULL;
+            uint64_t s2 = s1 + carry;
+            uint64_t c2 = (s2 < s1) ? 1ULL : 0ULL;
+            x[i] = s2;
+            carry = c1 + c2;
+        }
+    }
+    secp521r1_scalar_limbs_rshift1(x);
+}
+
+/* Exact mirror of Secp521r1.ScalarInvVar.modSubN: (x - y) mod n (x, y < n). */
+static void secp521r1_scalar_mod_sub_n(uint64_t x[9], const uint64_t y[9]) {
+    uint64_t borrow = 0;
+    int i;
+    for (i = 0; i < 9; i++) {
+        uint64_t xi = x[i];
+        uint64_t yi = y[i];
+        uint64_t d1 = xi - yi;
+        uint64_t b1 = (xi < yi) ? 1ULL : 0ULL;
+        uint64_t d2 = d1 - borrow;
+        uint64_t b2 = (d1 < borrow) ? 1ULL : 0ULL;
+        x[i] = d2;
+        borrow = b1 + b2;
+    }
+    if (borrow != 0ULL) {
+        uint64_t carry = 0;
+        for (i = 0; i < 9; i++) {
+            uint64_t s1 = x[i] + SECP521R1_N[i];
+            uint64_t c1 = (s1 < x[i]) ? 1ULL : 0ULL;
+            uint64_t s2 = s1 + carry;
+            uint64_t c2 = (s2 < s1) ? 1ULL : 0ULL;
+            x[i] = s2;
+            carry = c1 + c2;
+        }
+    }
+}
+
+/* Variable-time binary extended GCD inversion mod n for public scalars (ECDSA verify/recover).
+ * Exact mirror of kernel-verified Secp521r1.ScalarInvVar.scalarInvVar. */
+static void secp521r1_scalar_inverse_var(secp521r1_scalar *r, const secp521r1_scalar *a) {
+    uint64_t u[9], v[9], x1[9], x2[9];
+    int i;
+
+    if (secp521r1_scalar_is_zero(a)) {
+        secp521r1_scalar_set_int(r, 0);
+        return;
+    }
+
+    for (i = 0; i < 9; i++) {
+        u[i] = a->d[i];
+        v[i] = SECP521R1_N[i];
+        x1[i] = 0;
+        x2[i] = 0;
+    }
+    x1[0] = 1;
+
+    while (!secp521r1_scalar_limbs_is_one(u) && !secp521r1_scalar_limbs_is_one(v)) {
+        if (secp521r1_scalar_limbs_is_zero(u) || secp521r1_scalar_limbs_is_zero(v)) {
+            secp521r1_scalar_set_int(r, 0);
+            return;
+        }
+        while ((u[0] & 1ULL) == 0ULL) {
+            secp521r1_scalar_limbs_rshift1(u);
+            secp521r1_scalar_mod_half_n(x1);
+        }
+        while ((v[0] & 1ULL) == 0ULL) {
+            secp521r1_scalar_limbs_rshift1(v);
+            secp521r1_scalar_mod_half_n(x2);
+        }
+        if (secp521r1_scalar_limbs_gte(u, v)) {
+            secp521r1_scalar_limbs_sub_assign(u, v);
+            secp521r1_scalar_mod_sub_n(x1, x2);
+        } else {
+            secp521r1_scalar_limbs_sub_assign(v, u);
+            secp521r1_scalar_mod_sub_n(x2, x1);
+        }
+    }
+
+    if (secp521r1_scalar_limbs_is_one(u)) {
+        for (i = 0; i < 9; i++) {
+            r->d[i] = x1[i];
+        }
+    } else {
+        for (i = 0; i < 9; i++) {
+            r->d[i] = x2[i];
+        }
+    }
 }
 
 static void secp521r1_scalar_negate(secp521r1_scalar *r, const secp521r1_scalar *a) {

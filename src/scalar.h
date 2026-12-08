@@ -29,6 +29,7 @@ static int secp521r1_scalar_add(secp521r1_scalar *r, const secp521r1_scalar *a, 
 static void secp521r1_scalar_mul(secp521r1_scalar *r, const secp521r1_scalar *a, const secp521r1_scalar *b);
 static void secp521r1_scalar_sqr(secp521r1_scalar *r, const secp521r1_scalar *a);
 static void secp521r1_scalar_inverse(secp521r1_scalar *r, const secp521r1_scalar *a);
+static void secp521r1_scalar_inverse_var(secp521r1_scalar *r, const secp521r1_scalar *a);
 static void secp521r1_scalar_negate(secp521r1_scalar *r, const secp521r1_scalar *a);
 static int secp521r1_scalar_is_zero(const secp521r1_scalar *a);
 static int secp521r1_scalar_is_high(const secp521r1_scalar *a);

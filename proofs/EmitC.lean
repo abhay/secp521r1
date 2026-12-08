@@ -6,6 +6,7 @@
 
 import Secp521r1Proofs.Field
 import Secp521r1Proofs.Scalar
+import Secp521r1Proofs.ArithIR
 import Secp521r1Proofs.Group
 import Secp521r1Proofs.Comb8
 import Secp521r1Proofs.P2MR
@@ -133,5 +134,7 @@ def generateHeader : String :=
   s!"#define SECP521R1_SPEC_SHRINCS_SL_SIG_SIZE        {SHRINCS_SL_SIGNATURE_SIZE}\n\n" ++
   "#endif /* SECP521R1_SPEC_GENERATED_H */\n"
 
-def main : IO Unit := do
-  IO.print generateHeader
+def main (args : List String) : IO Unit := do
+  match args with
+  | ["--arith"] => IO.print Secp521r1.ArithIR.emitArithHeader
+  | _ => IO.print generateHeader

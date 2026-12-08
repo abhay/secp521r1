@@ -101,7 +101,7 @@ static int secp521r1_ecdsa_sig_recover(const secp521r1_scalar *sigr, const secp5
         return 0;
     }
     secp521r1_gep_set_ge(&xj, &x);
-    secp521r1_scalar_inverse(&rn, sigr);
+    secp521r1_scalar_inverse_var(&rn, sigr);
     secp521r1_scalar_mul(&u1, &rn, message);
     secp521r1_scalar_negate(&u1, &u1);
     secp521r1_scalar_mul(&u2, &rn, sigs);

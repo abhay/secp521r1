@@ -196,7 +196,7 @@ static int secp521r1_ecdsa_sig_verify(const secp521r1_scalar *sigr, const secp52
         return 0;
     }
 
-    secp521r1_scalar_inverse(&sn, sigs);
+    secp521r1_scalar_inverse_var(&sn, sigs);
     secp521r1_scalar_mul(&u1, &sn, message);
     secp521r1_scalar_mul(&u2, &sn, sigr);
 

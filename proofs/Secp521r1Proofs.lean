@@ -1,5 +1,7 @@
 import Secp521r1Proofs.Field
 import Secp521r1Proofs.Scalar
+import Secp521r1Proofs.ScalarInvVar
+import Secp521r1Proofs.ArithIR
 import Secp521r1Proofs.Prime
 import Secp521r1Proofs.Group
 import Secp521r1Proofs.CombWitness
