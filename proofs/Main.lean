@@ -6,16 +6,38 @@
 import Secp521r1Proofs.Field
 import Secp521r1Proofs.Scalar
 import Secp521r1Proofs.Group
+import Secp521r1Proofs.DER
+import Secp521r1Proofs.Hash
 
 open Secp521r1.Field
 open Secp521r1.Scalar
 open Secp521r1.Group
+open Secp521r1.DER
+open Secp521r1.Hash
 
 def hexDigitVal (c : Char) : Nat :=
   if '0' ≤ c && c ≤ '9' then c.toNat - '0'.toNat
   else if 'a' ≤ c && c ≤ 'f' then 10 + (c.toNat - 'a'.toNat)
   else if 'A' ≤ c && c ≤ 'F' then 10 + (c.toNat - 'A'.toNat)
   else 0
+
+def parseHexNibble? (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c && c ≤ 'f' then some (10 + (c.toNat - 'a'.toNat))
+  else if 'A' ≤ c && c ≤ 'F' then some (10 + (c.toNat - 'A'.toNat))
+  else none
+
+def parseHexBytes? (s : String) : Option (List UInt8) :=
+  go s.toList
+where
+  go : List Char → Option (List UInt8)
+    | [] => some []
+    | c1 :: c2 :: rest => do
+      let hi ← parseHexNibble? c1
+      let lo ← parseHexNibble? c2
+      let tail ← go rest
+      return UInt8.ofNat (hi * 16 + lo) :: tail
+    | _ => none
 
 def parseHex (s : String) : Nat :=
   s.toList.foldl (fun acc c => acc * 16 + hexDigitVal c) 0
@@ -146,6 +168,71 @@ def handleLine (line : String) : String :=
         match affAdd (affScalarMul s G) (affScalarMul negE pk) with
         | .inf => "0"
         | .pt rrx rry => if rry % 2 == 0 && rrx == rx then "1" else "0"
+  | ["sha512"] =>
+    bytesToHex (sha512 [])
+  | ["sha512", msgHex] =>
+    match parseHexBytes? msgHex with
+    | some msg => bytesToHex (sha512 msg)
+    | none => "err"
+  | ["tagged_sha512", tagHex] =>
+    match parseHexBytes? tagHex with
+    | some tag => bytesToHex (taggedSha512 tag [])
+    | none => "err"
+  | ["tagged_sha512", tagHex, msgHex] =>
+    match parseHexBytes? tagHex, parseHexBytes? msgHex with
+    | some tag, some msg => bytesToHex (taggedSha512 tag msg)
+    | _, _ => "err"
+  | ["hmac_sha512", keyHex] =>
+    match parseHexBytes? keyHex with
+    | some key => bytesToHex (hmacSha512 key [])
+    | none => "err"
+  | ["hmac_sha512", keyHex, msgHex] =>
+    match parseHexBytes? keyHex, parseHexBytes? msgHex with
+    | some key, some msg => bytesToHex (hmacSha512 key msg)
+    | _, _ => "err"
+  | ["rfc6979_k", skHex, hashHex] =>
+    let sk := parseHex skHex
+    match parseHexBytes? hashHex with
+    | none => "err"
+    | some hBytes =>
+      if sk == 0 || sk >= N then "err"
+      else
+        match rfc6979NonceP521 (natToBeBytesFixed 66 sk) hBytes with
+        | some k => toHexFixed k 132
+        | none => "err"
+  | ["ecdsa_sign", skHex, hashHex] =>
+    let sk := parseHex skHex
+    match parseHexBytes? hashHex with
+    | none => "err"
+    | some hBytes =>
+      if sk == 0 || sk >= N then "err"
+      else
+        match rfc6979NonceP521 (natToBeBytesFixed 66 sk) hBytes with
+        | none => "err"
+        | some k =>
+          match affScalarMul k G with
+          | .inf => "err"
+          | .pt rx _ =>
+            let r := rx % N
+            let z := bits2intP521 hBytes % N
+            let kInv := modPow k (N - 2) N
+            let s0 := (kInv * ((z + r * sk) % N)) % N
+            if r == 0 || s0 == 0 then "err"
+            else
+              let s := if s0 > N_HALF then N - s0 else s0
+              s!"{toHexFixed r 132} {toHexFixed s 132}"
+  | ["der_encode", rHex, sHex] =>
+    let r := parseHex rHex
+    let s := parseHex sHex
+    if r == 0 || r >= N || s == 0 || s >= N then "err"
+    else bytesToHex (derEncode r s)
+  | ["der_decode", derHex] =>
+    match parseHexBytes? derHex with
+    | none => "err"
+    | some bs =>
+      match derDecode bs with
+      | some (r, s) => s!"{toHexFixed r 132} {toHexFixed s 132}"
+      | none => "err"
   | _ => "err"
 
 partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) : IO Unit := do

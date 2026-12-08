@@ -365,10 +365,14 @@ theorem rcbAddMixed_G_G_eq_dbl : projEq (rcbAddMixed ⟨GX, GY, 1⟩ GX GY) (rcb
 theorem rcbAddMixed_eq_rcbAdd_2G_G :
     projEq (rcbAddMixed (rcbDbl ⟨GX, GY, 1⟩) GX GY) (rcbAdd (rcbDbl ⟨GX, GY, 1⟩) ⟨GX, GY, 1⟩) = true := by decide
 
-/-- Helper: repeated projective doubling (structural recursion, kernel-reducible). -/
-def projPow2Dbl : Nat → ProjPoint → ProjPoint
+/-- Helper: repeated application of an arbitrary projective endomorphism `f^k(p)`. -/
+def iterProj (f : ProjPoint → ProjPoint) : Nat → ProjPoint → ProjPoint
   | 0, p => p
-  | k + 1, p => projPow2Dbl k (rcbDbl p)
+  | k + 1, p => iterProj f k (f p)
+
+/-- Helper: repeated projective doubling (structural recursion, kernel-reducible). -/
+def projPow2Dbl (k : Nat) (p : ProjPoint) : ProjPoint :=
+  iterProj rcbDbl k p
 
 /-- All 15 non-infinity precomputed 4-tooth comb points. -/
 def combTableFe : List (Fe × Fe) := [
@@ -499,25 +503,30 @@ theorem swu_invert_case2_algebra (v xOverC1 : Int) :
   dsimp only
   constructor <;> intro h <;> grind
 
+/-- Curve RHS polynomial `g(x) = x^3 - 3x + b (mod P)` for Simplified SWU. -/
+def swuG (x : Nat) : Nat :=
+  fAdd (fSub (fMul (fMul x x) x) (fMul 3 x)) CURVE_B
+
+/-- Candidate-selection helper for Simplified SWU (separates branch choice from `feSqrtNat`). -/
+def swuMapPick (u0 x1 x2 : Nat) (r1 r2 : Option Nat) : AffPoint :=
+  let (x, y) :=
+    match r1 with
+    | some y1 => (x1, y1)
+    | none =>
+      match r2 with
+      | some y2 => (x2, y2)
+      | none => (x2, 0)
+  let y := if (u0 % 2) != (y % 2) then fNeg y else y
+  .pt x y
+
 /-- Executable Simplified SWU map (RFC 9380 Section 6.6.2, Z = -4) for differential testing. -/
 def swuMap (u : Nat) : AffPoint :=
   let u := u % P
   let tv1 := fMul (P - 4) (fMul u u)
   let tv2 := fAdd (fMul tv1 tv1) tv1
   let x1 := if tv2 == 0 then SWU_C2 else fMul SWU_C1 (fAdd 1 (feInvNat tv2))
-  let g := fun x => fAdd (fSub (fMul (fMul x x) x) (fMul 3 x)) CURVE_B
-  let gx1 := g x1
   let x2 := fMul tv1 x1
-  let gx2 := g x2
-  let (x, y) :=
-    match feSqrtNat gx1 with
-    | some y1 => (x1, y1)
-    | none =>
-      match feSqrtNat gx2 with
-      | some y2 => (x2, y2)
-      | none => (x2, 0)
-  let y := if (u % 2) != (y % 2) then fNeg y else y
-  .pt x y
+  swuMapPick u x1 x2 (feSqrtNat (swuG x1)) (feSqrtNat (swuG x2))
 
 /-- Executable ElligatorSwift decode: SWU(u mod P) + SWU(t mod P). -/
 def ellswiftDecode (u t : Nat) : AffPoint :=
