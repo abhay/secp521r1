@@ -817,7 +817,140 @@ static void test_bip32(const secp521r1_context *ctx) {
     CHECK(secp521r1_bip32_ckd_pub(ctx, &alias_pub, &alias_pub, 0U) == 1);
     CHECK(memcmp(alias_priv.chain_code, alias_pub.chain_code, 64) == 0);
 
-    printf("[PASS] BIP-32 over P-521 (master, hardened, homomorphic paths, aliasing)\n");
+    /* Base58Check contract vectors (empty, leading zeros, invalid chars, checksum tamper, bounds). */
+    {
+        static const unsigned char lead_zeros[3] = { 0x00, 0x00, 0x01 };
+        static const char *const bad_b58[5] = {
+            "",
+            "3QJmni",  /* 1-char checksum corruption of "3QJmnh" */
+            "3QJmn0",  /* invalid char '0' */
+            "3QJmnO",  /* invalid char 'O' */
+            "11BwW2Il" /* invalid chars 'I', 'l' */
+        };
+        char enc[SECP521R1_BIP32_BASE58_MAX_LEN];
+        unsigned char dec[SECP521R1_BASE58CHECK_MAX_PAYLOAD];
+        unsigned char oversized[SECP521R1_BASE58CHECK_MAX_PAYLOAD + 1U];
+        size_t enc_len, dec_len, k;
+
+        enc_len = sizeof(enc);
+        CHECK(secp521r1_base58check_encode(enc, &enc_len, NULL, 0U) == 1);
+        CHECK(enc_len == 6U && strcmp(enc, "3QJmnh") == 0);
+        dec_len = sizeof(dec);
+        CHECK(secp521r1_base58check_decode(dec, &dec_len, enc) == 1);
+        CHECK(dec_len == 0U);
+
+        enc_len = sizeof(enc);
+        CHECK(secp521r1_base58check_encode(enc, &enc_len, lead_zeros, sizeof(lead_zeros)) == 1);
+        CHECK(enc_len == 8U && strcmp(enc, "11BwW2qR") == 0);
+        dec_len = sizeof(dec);
+        CHECK(secp521r1_base58check_decode(dec, &dec_len, enc) == 1);
+        CHECK(dec_len == sizeof(lead_zeros) && memcmp(dec, lead_zeros, sizeof(lead_zeros)) == 0);
+
+        /* Output buffer too small on encode and decode, and payload > 256 rejected. */
+        enc_len = 8U;
+        CHECK(secp521r1_base58check_encode(enc, &enc_len, lead_zeros, sizeof(lead_zeros)) == 0);
+        dec_len = 2U;
+        CHECK(secp521r1_base58check_decode(dec, &dec_len, "11BwW2qR") == 0);
+        memset(oversized, 0xaa, sizeof(oversized));
+        enc_len = sizeof(enc);
+        CHECK(secp521r1_base58check_encode(enc, &enc_len, oversized, sizeof(oversized)) == 0);
+
+        for (k = 0; k < sizeof(bad_b58) / sizeof(bad_b58[0]); k++) {
+            dec_len = sizeof(dec);
+            CHECK(secp521r1_base58check_decode(dec, &dec_len, bad_b58[k]) == 0);
+        }
+    }
+
+    /* BIP-32 xprv5/xpub5/tprv5/tpub5 serialization, parsing, cross-type & metadata checks. */
+    {
+        static const uint32_t prv_vers[2] = {
+            SECP521R1_BIP32_VERSION_MAINNET_PRV,
+            SECP521R1_BIP32_VERSION_TESTNET_PRV
+        };
+        static const uint32_t pub_vers[2] = {
+            SECP521R1_BIP32_VERSION_MAINNET_PUB,
+            SECP521R1_BIP32_VERSION_TESTNET_PUB
+        };
+        static const char *const prv_pfx[2] = { "xprv5", "tprv5" };
+        static const char *const pub_pfx[2] = { "xpub5", "tpub5" };
+        const secp521r1_bip32_xprv *sample_prvs[2];
+        char s_prv[SECP521R1_BIP32_BASE58_MAX_LEN];
+        char s_pub[SECP521R1_BIP32_BASE58_MAX_LEN];
+        secp521r1_bip32_xprv p_prv;
+        secp521r1_bip32_xpub orig_pub, p_pub, neut_p_prv;
+        uint32_t ver_out = 0;
+        size_t s_len, n_idx, k_idx;
+
+        sample_prvs[0] = &m;
+        sample_prvs[1] = &c_priv;
+
+        for (k_idx = 0; k_idx < 2; k_idx++) {
+            CHECK(secp521r1_bip32_neuter(ctx, &orig_pub, sample_prvs[k_idx]) == 1);
+            for (n_idx = 0; n_idx < 2; n_idx++) {
+                s_len = sizeof(s_prv);
+                CHECK(secp521r1_bip32_xprv_serialize(ctx, s_prv, &s_len, sample_prvs[k_idx], prv_vers[n_idx]) == 1);
+                CHECK(s_len == 202U && memcmp(s_prv, prv_pfx[n_idx], 5U) == 0);
+
+                s_len = sizeof(s_pub);
+                CHECK(secp521r1_bip32_xpub_serialize(ctx, s_pub, &s_len, &orig_pub, pub_vers[n_idx]) == 1);
+                CHECK(s_len == 202U && memcmp(s_pub, pub_pfx[n_idx], 5U) == 0);
+
+                /* Roundtrip xprv and xpub + homomorphism neuter(parse(ser(xprv))) == parse(ser(neuter(xprv))). */
+                CHECK(secp521r1_bip32_xprv_parse(ctx, &p_prv, &ver_out, s_prv) == 1);
+                CHECK(ver_out == prv_vers[n_idx]);
+                CHECK(memcmp(p_prv.key, sample_prvs[k_idx]->key, 66U) == 0);
+                CHECK(memcmp(p_prv.chain_code, sample_prvs[k_idx]->chain_code, 64U) == 0);
+                CHECK(p_prv.depth == sample_prvs[k_idx]->depth);
+                CHECK(memcmp(p_prv.parent_fp, sample_prvs[k_idx]->parent_fp, 4U) == 0);
+                CHECK(p_prv.child_num == sample_prvs[k_idx]->child_num);
+
+                CHECK(secp521r1_bip32_xpub_parse(ctx, &p_pub, &ver_out, s_pub) == 1);
+                CHECK(ver_out == pub_vers[n_idx]);
+                CHECK(secp521r1_bip32_neuter(ctx, &neut_p_prv, &p_prv) == 1);
+                CHECK(secp521r1_ec_pubkey_cmp(ctx, &neut_p_prv.pubkey, &p_pub.pubkey) == 0);
+                CHECK(memcmp(neut_p_prv.chain_code, p_pub.chain_code, 64U) == 0);
+                CHECK(neut_p_prv.depth == p_pub.depth && neut_p_prv.child_num == p_pub.child_num);
+
+                /* Cross-type rejection: xpub5 rejected by xprv_parse and xprv5 rejected by xpub_parse. */
+                CHECK(secp521r1_bip32_xprv_parse(ctx, &p_prv, NULL, s_pub) == 0);
+                CHECK(secp521r1_bip32_xpub_parse(ctx, &p_pub, NULL, s_prv) == 0);
+            }
+        }
+
+        /* Corrupted checksum rejected on parse. */
+        s_prv[201] = (s_prv[201] == '1') ? '2' : '1';
+        CHECK(secp521r1_bip32_xprv_parse(ctx, &p_prv, NULL, s_prv) == 0);
+        s_pub[201] = (s_pub[201] == '1') ? '2' : '1';
+        CHECK(secp521r1_bip32_xpub_parse(ctx, &p_pub, NULL, s_pub) == 0);
+
+        /* Depth-0 non-zero parent_fp / child_num rejected on both serialize and parse. */
+        {
+            secp521r1_bip32_xprv bad_m = m;
+            unsigned char bad_raw[SECP521R1_BIP32_SERIALIZED_LEN];
+            char bad_b58[SECP521R1_BIP32_BASE58_MAX_LEN];
+            size_t bad_len;
+
+            bad_m.parent_fp[0] = 0x01U;
+            s_len = sizeof(s_prv);
+            CHECK(secp521r1_bip32_xprv_serialize(ctx, s_prv, &s_len, &bad_m, SECP521R1_BIP32_VERSION_MAINNET_PRV) == 0);
+            bad_m = m;
+            bad_m.child_num = 1U;
+            s_len = sizeof(s_prv);
+            CHECK(secp521r1_bip32_xprv_serialize(ctx, s_prv, &s_len, &bad_m, SECP521R1_BIP32_VERSION_MAINNET_PRV) == 0);
+
+            /* Construct a valid-checksum Base58Check payload with depth=0, child_num=1 to hit parse metadata guard. */
+            s_len = sizeof(s_prv);
+            CHECK(secp521r1_bip32_xprv_serialize(ctx, s_prv, &s_len, &m, SECP521R1_BIP32_VERSION_MAINNET_PRV) == 1);
+            bad_len = sizeof(bad_raw);
+            CHECK(secp521r1_base58check_decode(bad_raw, &bad_len, s_prv) == 1 && bad_len == SECP521R1_BIP32_SERIALIZED_LEN);
+            bad_raw[12] = 0x01U;
+            s_len = sizeof(bad_b58);
+            CHECK(secp521r1_base58check_encode(bad_b58, &s_len, bad_raw, sizeof(bad_raw)) == 1);
+            CHECK(secp521r1_bip32_xprv_parse(ctx, &p_prv, NULL, bad_b58) == 0);
+        }
+    }
+
+    printf("[PASS] BIP-32 over P-521 (master, hardened, homomorphic paths, aliasing, Base58Check xprv5/xpub5)\n");
 }
 #endif
 
@@ -878,7 +1011,146 @@ static void test_p2mr(const secp521r1_context *ctx) {
     CHECK(secp521r1_p2mr_tripwire_step_block(ctx, &st, 2000, NULL) == 1);
     CHECK(st.triggered == 1 && st.trigger_height == 1000);
 
-    printf("[PASS] P2MR script trees, control blocks, and Tripwire state machine\n");
+    /* BIP-350 Bech32m official valid & invalid vectors. */
+    {
+        static const char *const valid_b32m[7] = {
+            "A1LQFN3A",
+            "a1lqfn3a",
+            "an83characterlonghumanreadablepartthatcontainsthetheexcludedcharactersbioandnumber11sg7hg6",
+            "abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx",
+            "11llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllludsr8",
+            "split1checkupstagehandshakeupstreamerranterredcaperredlc445v",
+            "?1v759aa"
+        };
+        static const char *const invalid_b32m[17] = {
+            "",
+            "\x20" "1xj0phk",
+            "\x7f" "1g6xzxy",
+            "\x80" "1vctc34",
+            "an84characterslonghumanreadablepartthatcontainsthetheexcludedcharactersbioandnumber11d6pts4",
+            "qyrz8wqd2c9m",
+            "1qyrz8wqd2c9m",
+            "y1b0jsk6g",
+            "lt1igcx5c0",
+            "in1muywd",
+            "mm1crxm3i",
+            "au1s5cgom",
+            "M1VUXWEZ",
+            "16plkw9",
+            "1p2gdwpf",
+            "A1lqfn3a",  /* mixed case */
+            "A12UEL5L"   /* Bech32 v1 constant (0x01) must fail Bech32m */
+        };
+        char hrp_buf[84];
+        unsigned char d5[90];
+        char reenc[128];
+        size_t i, j, hrp_len, d5_len, reenc_len;
+
+        for (i = 0; i < sizeof(valid_b32m) / sizeof(valid_b32m[0]); i++) {
+            hrp_len = sizeof(hrp_buf);
+            d5_len = sizeof(d5);
+            CHECK(secp521r1_bech32m_decode(hrp_buf, &hrp_len, d5, &d5_len, valid_b32m[i]) == 1);
+            reenc_len = sizeof(reenc);
+            CHECK(secp521r1_bech32m_encode(reenc, &reenc_len, hrp_buf, d5, d5_len) == 1);
+            CHECK(reenc_len == strlen(valid_b32m[i]));
+            for (j = 0; j < reenc_len; j++) {
+                unsigned char c = (unsigned char)valid_b32m[i][j];
+                char exp_c = (char)((c >= 'A' && c <= 'Z') ? (unsigned char)(c + 32U) : c);
+                CHECK(reenc[j] == exp_c);
+            }
+        }
+
+        for (i = 0; i < sizeof(invalid_b32m) / sizeof(invalid_b32m[0]); i++) {
+            hrp_len = sizeof(hrp_buf);
+            d5_len = sizeof(d5);
+            CHECK(secp521r1_bech32m_decode(hrp_buf, &hrp_len, d5, &d5_len, invalid_b32m[i]) == 0);
+        }
+
+        /* 1-char checksum flip and invalid encode inputs must fail. */
+        {
+            char flipped[128];
+            unsigned char bad_d5[1] = { 32U };
+            strcpy(flipped, valid_b32m[3]);
+            flipped[strlen(flipped) - 1U] = (flipped[strlen(flipped) - 1U] == 'q') ? 'p' : 'q';
+            hrp_len = sizeof(hrp_buf);
+            d5_len = sizeof(d5);
+            CHECK(secp521r1_bech32m_decode(hrp_buf, &hrp_len, d5, &d5_len, flipped) == 0);
+
+            reenc_len = sizeof(reenc);
+            CHECK(secp521r1_bech32m_encode(reenc, &reenc_len, "BC", d5, 0U) == 0);
+            reenc_len = sizeof(reenc);
+            CHECK(secp521r1_bech32m_encode(reenc, &reenc_len, "bc", bad_d5, 1U) == 0);
+        }
+    }
+
+    /* BIP-360 P2MR witness-v2 address encode/decode contract (bc1z / tb1z / bcrt1z). */
+    {
+        static const char *const hrps[3] = { "bc", "tb", "bcrt" };
+        static const char *const pfxs[3] = { "bc1z", "tb1z", "bcrt1z" };
+        static const size_t exp_lens[3] = { 62U, 62U, 64U };
+        char addr[SECP521R1_P2MR_ADDRESS_MAX_LEN];
+        char addr_upper[SECP521R1_P2MR_ADDRESS_MAX_LEN];
+        unsigned char dec_root[32];
+        size_t addr_len, i, j;
+
+        for (i = 0; i < 3; i++) {
+            addr_len = sizeof(addr);
+            CHECK(secp521r1_p2mr_address_encode(addr, &addr_len, hrps[i], root_ab) == 1);
+            CHECK(addr_len == exp_lens[i]);
+            CHECK(memcmp(addr, pfxs[i], strlen(pfxs[i])) == 0);
+            CHECK(secp521r1_p2mr_address_decode(dec_root, hrps[i], addr) == 1);
+            CHECK(memcmp(dec_root, root_ab, 32U) == 0);
+
+            /* Uppercase decode accepted. */
+            for (j = 0; j <= addr_len; j++) {
+                unsigned char c = (unsigned char)addr[j];
+                addr_upper[j] = (char)((c >= 'a' && c <= 'z') ? (unsigned char)(c - 32U) : c);
+            }
+            CHECK(secp521r1_p2mr_address_decode(dec_root, hrps[i], addr_upper) == 1);
+            CHECK(memcmp(dec_root, root_ab, 32U) == 0);
+
+            /* Wrong expected HRP rejected. */
+            CHECK(secp521r1_p2mr_address_decode(dec_root, hrps[(i + 1U) % 3U], addr) == 0);
+        }
+
+        /* 1-char corruption rejected. */
+        addr_len = sizeof(addr);
+        CHECK(secp521r1_p2mr_address_encode(addr, &addr_len, "bc", root_ab) == 1);
+        addr[addr_len - 1U] = (addr[addr_len - 1U] == 'q') ? 'p' : 'q';
+        CHECK(secp521r1_p2mr_address_decode(dec_root, "bc", addr) == 0);
+
+        /* Valid BIP-350 witness v1 (bc1p) address rejected by witness-v2 guard. */
+        CHECK(secp521r1_p2mr_address_decode(
+            dec_root, "bc", "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0") == 0);
+
+        /* Valid Bech32m witness-v2 string with non-zero 4-bit padding rejected by strict 5->8 guard. */
+        {
+            unsigned char bad_pad_d5[53];
+            char bad_pad_addr[SECP521R1_P2MR_ADDRESS_MAX_LEN];
+            size_t bad_len = sizeof(bad_pad_addr);
+            memset(bad_pad_d5, 0, sizeof(bad_pad_d5));
+            bad_pad_d5[0] = (unsigned char)SECP521R1_P2MR_WITNESS_VERSION;
+            bad_pad_d5[52] = 1U; /* non-zero padding bit */
+            CHECK(secp521r1_bech32m_encode(bad_pad_addr, &bad_len, "bc", bad_pad_d5, 53U) == 1);
+            CHECK(secp521r1_p2mr_address_decode(dec_root, "bc", bad_pad_addr) == 0);
+        }
+
+        /* Valid 91-char Bech32m string (31-char HRP + 60) rejected by 90-char BIP-350 limit. */
+        {
+            static const char hrp31[32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            unsigned char d5_53[53];
+            char addr91[92];
+            size_t len91 = sizeof(addr91);
+            memset(d5_53, 0, sizeof(d5_53));
+            d5_53[0] = (unsigned char)SECP521R1_P2MR_WITNESS_VERSION;
+            CHECK(secp521r1_bech32m_encode(addr91, &len91, hrp31, d5_53, 53U) == 1 && len91 == 91U);
+            CHECK(secp521r1_p2mr_address_encode(addr, &addr_len, hrp31, root_ab) == 0);
+            CHECK(secp521r1_p2mr_address_decode(dec_root, "bc", addr91) == 0);
+            CHECK(secp521r1_p2mr_address_decode(dec_root, hrp31, addr91) == 0);
+        }
+    }
+
+    printf("[PASS] P2MR script trees, control blocks, Tripwire, and Bech32m bc1z addresses\n");
 }
 #endif
 

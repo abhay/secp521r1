@@ -14,6 +14,12 @@ extern "C" {
 /** Elliptic-curve (P-521) leaf version (0xc4, even). */
 #define SECP521R1_P2MR_LEAF_VER_ECC 0xc4U
 
+/** BIP-360 P2MR SegWit witness version (v2 -> Bech32m 'z'). */
+#define SECP521R1_P2MR_WITNESS_VERSION 2U
+
+/** Maximum length (including NUL terminator) of a BIP-350 Bech32m P2MR address (90 chars + NUL). */
+#define SECP521R1_P2MR_ADDRESS_MAX_LEN 91U
+
 /** Consensus state of the P-521 quantum tripwire state machine. */
 typedef struct {
     int triggered;
@@ -116,6 +122,49 @@ SECP521R1_API SECP521R1_WARN_UNUSED_RESULT int secp521r1_p2mr_leaf_allowed(
     const secp521r1_p2mr_tripwire_state *st,
     uint64_t height,
     uint8_t leaf_ver
+);
+
+/** Encode a lowercase BIP-350 Bech32m string from a lowercase HRP and 5-bit data values.
+ *  On input *out_len is the capacity of out (including NUL); on success *out_len is set to strlen(out).
+ *  Returns 1 on success, 0 on invalid arguments or insufficient buffer space. */
+SECP521R1_API SECP521R1_WARN_UNUSED_RESULT int secp521r1_bech32m_encode(
+    char *out,
+    size_t *out_len,
+    const char *hrp,
+    const unsigned char *data5,
+    size_t data5_len
+);
+
+/** Decode a BIP-350 Bech32m string into a lowercase NUL-terminated HRP and 5-bit data values.
+ *  On input *hrp_len is capacity of hrp_out (including NUL) and *data5_len is capacity of data5_out.
+ *  On success sets *hrp_len = strlen(hrp_out) and *data5_len = decoded 5-bit count.
+ *  Returns 1 on success, 0 on malformed input, mixed case, bad checksum, or insufficient buffers. */
+SECP521R1_API SECP521R1_WARN_UNUSED_RESULT int secp521r1_bech32m_decode(
+    char *hrp_out,
+    size_t *hrp_len,
+    unsigned char *data5_out,
+    size_t *data5_len,
+    const char *str
+);
+
+/** Encode a 32-byte P2MR Merkle root as a BIP-350 Bech32m witness-v2 address (e.g. "bc1z...").
+ *  Requires 1 <= strlen(hrp) <= 30 with lowercase ASCII [33, 126].
+ *  On input *out_len is capacity of out (including NUL); on success sets *out_len = strlen(out).
+ *  Returns 1 on success, 0 on invalid arguments or insufficient buffer space. */
+SECP521R1_API SECP521R1_WARN_UNUSED_RESULT int secp521r1_p2mr_address_encode(
+    char *out,
+    size_t *out_len,
+    const char *hrp,
+    const unsigned char *root32
+);
+
+/** Decode and validate a BIP-350 Bech32m witness-v2 P2MR address against expected_hrp.
+ *  Enforces strlen(addr) <= 90, matching lowercase HRP, witness version 2, and strict 5->8 padding.
+ *  Returns 1 on success, 0 on invalid address or HRP mismatch. */
+SECP521R1_API SECP521R1_WARN_UNUSED_RESULT int secp521r1_p2mr_address_decode(
+    unsigned char *root32_out,
+    const char *expected_hrp,
+    const char *addr
 );
 
 #ifdef __cplusplus

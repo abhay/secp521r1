@@ -12,6 +12,8 @@ import Secp521r1Proofs.SHA256
 import Secp521r1Proofs.BIP32
 import Secp521r1Proofs.P2MR
 import Secp521r1Proofs.SHRINCS
+import Secp521r1Proofs.Bech32m
+import Secp521r1Proofs.Base58
 
 open Secp521r1.Field
 open Secp521r1.Scalar
@@ -22,6 +24,8 @@ open Secp521r1.SHA256
 open Secp521r1.BIP32
 open Secp521r1.P2MR
 open Secp521r1.SHRINCS
+open Secp521r1.Bech32m
+open Secp521r1.Base58
 
 def hexDigitVal (c : Char) : Nat :=
   if '0' ≤ c && c ≤ '9' then c.toNat - '0'.toNat
@@ -342,6 +346,81 @@ def handleLine (line : String) : String :=
       let sig : HybridPqcSig := ⟨ssig, parseHex p521RxHex, parseHex p521SHex⟩
       if verifyHybridPqcLeaf pk msg ctx sig then "1" else "0"
     | _, _, _, _ => "err"
+  | ["bech32m_encode", hrp, dataHex] =>
+    let dataOpt := if dataHex == "-" then some [] else parseHexBytes? dataHex
+    match dataOpt with
+    | none => "err"
+    | some bs =>
+      match bech32mEncode hrp (bs.map UInt8.toNat) with
+      | some encoded => encoded
+      | none => "err"
+  | ["bech32m_decode", str] =>
+    match bech32mDecode str with
+    | none => "err"
+    | some (hrp, data5) =>
+      if data5.isEmpty then s!"{hrp} -"
+      else s!"{hrp} {bytesToHex (data5.map UInt8.ofNat)}"
+  | ["p2mr_addr_encode", hrp, rootHex] =>
+    match parseHexBytes? rootHex with
+    | none => "err"
+    | some root =>
+      match p2mrAddressEncode hrp root with
+      | some addr => addr
+      | none => "err"
+  | ["p2mr_addr_decode", expectedHrp, addr] =>
+    match p2mrAddressDecode expectedHrp addr with
+    | some root => bytesToHex root
+    | none => "err"
+  | ["base58check_encode", payHex] =>
+    let payOpt := if payHex == "-" then some [] else parseHexBytes? payHex
+    match payOpt with
+    | some payload => base58CheckEncode payload
+    | none => "err"
+  | ["base58check_decode", str] =>
+    match base58CheckDecode str with
+    | none => "err"
+    | some payload => if payload.isEmpty then "-" else bytesToHex payload
+  | ["bip32_xprv_encode", verHex, depthStr, fpHex, childStr, chainHex, skHex] =>
+    match parseHexBytes? verHex, depthStr.toNat?, parseHexBytes? fpHex,
+          childStr.toNat?, parseHexBytes? chainHex, parseHexBytes? skHex with
+    | some verBs, some depth, some fpBs, some childNum, some chainBs, some skBs =>
+      if verBs.length == 4 && fpBs.length == 4 && chainBs.length == 64 && skBs.length == 66 then
+        let ver := beBytesToNat verBs
+        let sk := beBytesToNat skBs
+        let xprv : ExtPrivKey := ⟨sk, chainBs, depth, fpBs, childNum⟩
+        match xprvEncode ver xprv with
+        | some s => s
+        | none => "err"
+      else "err"
+    | _, _, _, _, _, _ => "err"
+  | ["bip32_xprv_decode", str] =>
+    match xprvDecode str with
+    | none => "err"
+    | some (ver, xprv) =>
+      s!"{toHexFixed ver 8} {xprv.depth} {bytesToHex xprv.parentFp} {xprv.childNum} {bytesToHex xprv.chainCode} {toHexFixed xprv.key 132}"
+  | ["bip32_xpub_encode", verHex, depthStr, fpHex, childStr, chainHex, pxHex, pyHex] =>
+    match parseHexBytes? verHex, depthStr.toNat?, parseHexBytes? fpHex,
+          childStr.toNat?, parseHexBytes? chainHex, parseHexBytes? pxHex, parseHexBytes? pyHex with
+    | some verBs, some depth, some fpBs, some childNum, some chainBs, some pxBs, some pyBs =>
+      if verBs.length == 4 && fpBs.length == 4 && chainBs.length == 64 &&
+         pxBs.length == 66 && pyBs.length == 66 then
+        let ver := beBytesToNat verBs
+        let px := beBytesToNat pxBs
+        let py := beBytesToNat pyBs
+        let xpub : ExtPubKey := ⟨.pt px py, chainBs, depth, fpBs, childNum⟩
+        match xpubEncode ver xpub with
+        | some s => s
+        | none => "err"
+      else "err"
+    | _, _, _, _, _, _, _ => "err"
+  | ["bip32_xpub_decode", str] =>
+    match xpubDecode str with
+    | none => "err"
+    | some (ver, xpub) =>
+      match xpub.pub with
+      | .inf => "err"
+      | .pt px py =>
+        s!"{toHexFixed ver 8} {xpub.depth} {bytesToHex xpub.parentFp} {xpub.childNum} {bytesToHex xpub.chainCode} {toHexFixed px 132} {toHexFixed py 132}"
   | _ => "err"
 
 partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) : IO Unit := do

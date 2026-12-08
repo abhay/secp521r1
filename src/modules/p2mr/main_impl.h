@@ -2,6 +2,7 @@
 #define SECP521R1_MODULE_P2MR_MAIN_H
 
 #include "../../../include/secp521r1_p2mr.h"
+#include "../../bech32m_impl.h"
 #include "../../group.h"
 #include "../../hash.h"
 #include "../../scalar.h"
@@ -298,6 +299,95 @@ int secp521r1_p2mr_leaf_allowed(
         return 1;
     }
     return 0;
+}
+
+int secp521r1_bech32m_encode(
+    char *out,
+    size_t *out_len,
+    const char *hrp,
+    const unsigned char *data5,
+    size_t data5_len
+) {
+    return secp521r1_bech32m_encode_internal(out, out_len, hrp, data5, data5_len);
+}
+
+int secp521r1_bech32m_decode(
+    char *hrp_out,
+    size_t *hrp_len,
+    unsigned char *data5_out,
+    size_t *data5_len,
+    const char *str
+) {
+    return secp521r1_bech32m_decode_internal(hrp_out, hrp_len, data5_out, data5_len, str);
+}
+
+int secp521r1_p2mr_address_encode(
+    char *out,
+    size_t *out_len,
+    const char *hrp,
+    const unsigned char *root32
+) {
+    size_t hrp_len = 0;
+    unsigned char data5[53];
+    size_t conv_len = 52U;
+
+    if (out == NULL || out_len == NULL || hrp == NULL || root32 == NULL) {
+        return 0;
+    }
+    if (!secp521r1_bech32_validate_hrp_lower(hrp, 30U, &hrp_len)) {
+        return 0;
+    }
+
+    data5[0] = (unsigned char)SECP521R1_P2MR_WITNESS_VERSION;
+    if (!secp521r1_bech32_convert_bits(data5 + 1, &conv_len, 5U, root32, 32U, 8U, 1) || conv_len != 52U) {
+        return 0;
+    }
+    return secp521r1_bech32m_encode_internal(out, out_len, hrp, data5, 53U);
+}
+
+int secp521r1_p2mr_address_decode(
+    unsigned char *root32_out,
+    const char *expected_hrp,
+    const char *addr
+) {
+    size_t exp_len = 0;
+    size_t addr_len = 0;
+    char dec_hrp[SECP521R1_BECH32_HRP_MAX_LEN + 1U];
+    size_t dec_hrp_len = sizeof(dec_hrp);
+    unsigned char data5[90];
+    size_t data5_len = sizeof(data5);
+    unsigned char tmp32[32];
+    size_t out_bytes = sizeof(tmp32);
+
+    if (root32_out == NULL || expected_hrp == NULL || addr == NULL) {
+        return 0;
+    }
+    if (!secp521r1_bech32_validate_hrp_lower(expected_hrp, 30U, &exp_len)) {
+        return 0;
+    }
+    while (addr[addr_len] != '\0') {
+        if (addr_len >= 90U) {
+            return 0;
+        }
+        addr_len++;
+    }
+    if (addr_len == 0U) {
+        return 0;
+    }
+    if (!secp521r1_bech32m_decode_internal(dec_hrp, &dec_hrp_len, data5, &data5_len, addr)) {
+        return 0;
+    }
+    if (dec_hrp_len != exp_len || memcmp(dec_hrp, expected_hrp, exp_len) != 0) {
+        return 0;
+    }
+    if (data5_len != 53U || data5[0] != (unsigned char)SECP521R1_P2MR_WITNESS_VERSION) {
+        return 0;
+    }
+    if (!secp521r1_bech32_convert_bits(tmp32, &out_bytes, 8U, data5 + 1, 52U, 5U, 0) || out_bytes != 32U) {
+        return 0;
+    }
+    memcpy(root32_out, tmp32, 32U);
+    return 1;
 }
 
 #endif /* SECP521R1_MODULE_P2MR_MAIN_H */

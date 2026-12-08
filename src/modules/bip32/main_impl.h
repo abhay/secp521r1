@@ -2,6 +2,7 @@
 #define SECP521R1_MODULE_BIP32_MAIN_H
 
 #include "../../../include/secp521r1_bip32.h"
+#include "../../base58_impl.h"
 #include "../../eckey.h"
 #include "../../ecmult.h"
 #include "../../hash.h"
@@ -361,6 +362,235 @@ int secp521r1_bip32_derive_path_pub(
     *out = cur;
     secp521r1_memclear_explicit(&cur, sizeof(cur));
     return 1;
+}
+
+static int secp521r1_bip32_metadata_valid(uint8_t depth, const unsigned char parent_fp[4], uint32_t child_num) {
+    if (depth == 0U &&
+        (parent_fp[0] != 0U || parent_fp[1] != 0U ||
+         parent_fp[2] != 0U || parent_fp[3] != 0U ||
+         child_num != 0U)) {
+        return 0;
+    }
+    return 1;
+}
+
+int secp521r1_base58check_encode(
+    char *out,
+    size_t *out_len,
+    const unsigned char *payload,
+    size_t payload_len
+) {
+    return secp521r1_base58check_encode_internal(NULL, out, out_len, payload, payload_len);
+}
+
+int secp521r1_base58check_decode(
+    unsigned char *out,
+    size_t *out_len,
+    const char *str
+) {
+    return secp521r1_base58check_decode_internal(out, out_len, str);
+}
+
+int secp521r1_bip32_xprv_serialize(
+    const secp521r1_context *ctx,
+    char *out,
+    size_t *out_len,
+    const secp521r1_bip32_xprv *xprv,
+    uint32_t version
+) {
+    secp521r1_scalar sk;
+    unsigned char payload[SECP521R1_BIP32_SERIALIZED_LEN];
+    int valid;
+    int ok = 0;
+
+    VERIFY_CHECK(ctx != NULL);
+    ARG_CHECK(out != NULL);
+    ARG_CHECK(out_len != NULL);
+    ARG_CHECK(xprv != NULL);
+
+    if (!secp521r1_bip32_metadata_valid(xprv->depth, xprv->parent_fp, xprv->child_num)) {
+        return 0;
+    }
+
+    valid = secp521r1_scalar_set_b66_seckey(&sk, xprv->key);
+    secp521r1_scalar_clear(&sk);
+    SECP521R1_DECLASSIFY(ctx, &valid, sizeof(valid));
+    if (!valid) {
+        return 0;
+    }
+
+    secp521r1_write_be32(payload, version);
+    payload[4] = xprv->depth;
+    memcpy(payload + 5, xprv->parent_fp, 4U);
+    secp521r1_write_be32(payload + 9, xprv->child_num);
+    memcpy(payload + 13, xprv->chain_code, 64U);
+    payload[77] = 0x00U;
+    memcpy(payload + 78, xprv->key, 66U);
+
+    ok = secp521r1_base58check_encode_internal(ctx, out, out_len, payload, sizeof(payload));
+    secp521r1_memclear_explicit(payload, sizeof(payload));
+    return ok;
+}
+
+int secp521r1_bip32_xprv_parse(
+    const secp521r1_context *ctx,
+    secp521r1_bip32_xprv *out,
+    uint32_t *version_out,
+    const char *str
+) {
+    unsigned char payload[SECP521R1_BIP32_SERIALIZED_LEN];
+    size_t payload_len = sizeof(payload);
+    secp521r1_scalar sk;
+    uint32_t version;
+    uint8_t depth;
+    uint32_t child_num;
+    int valid;
+    int ok = 0;
+
+    VERIFY_CHECK(ctx != NULL);
+    ARG_CHECK(out != NULL);
+    ARG_CHECK(str != NULL);
+
+    secp521r1_scalar_set_int(&sk, 0);
+
+    if (!secp521r1_base58check_decode_internal(payload, &payload_len, str) ||
+        payload_len != SECP521R1_BIP32_SERIALIZED_LEN) {
+        goto cleanup;
+    }
+    if (payload[77] != 0x00U) {
+        goto cleanup;
+    }
+
+    version = secp521r1_read_be32(payload);
+    depth = payload[4];
+    child_num = secp521r1_read_be32(payload + 9);
+    if (!secp521r1_bip32_metadata_valid(depth, payload + 5, child_num)) {
+        goto cleanup;
+    }
+
+    valid = secp521r1_scalar_set_b66_seckey(&sk, payload + 78);
+    SECP521R1_DECLASSIFY(ctx, &valid, sizeof(valid));
+    if (!valid) {
+        goto cleanup;
+    }
+
+    memcpy(out->key, payload + 78, 66U);
+    memcpy(out->chain_code, payload + 13, 64U);
+    out->depth = depth;
+    memcpy(out->parent_fp, payload + 5, 4U);
+    out->child_num = child_num;
+    if (version_out != NULL) {
+        *version_out = version;
+    }
+    ok = 1;
+
+cleanup:
+    if (!ok) {
+        secp521r1_memclear_explicit(out, sizeof(*out));
+    }
+    secp521r1_scalar_clear(&sk);
+    secp521r1_memclear_explicit(payload, sizeof(payload));
+    return ok;
+}
+
+int secp521r1_bip32_xpub_serialize(
+    const secp521r1_context *ctx,
+    char *out,
+    size_t *out_len,
+    const secp521r1_bip32_xpub *xpub,
+    uint32_t version
+) {
+    secp521r1_ge pk;
+    unsigned char payload[SECP521R1_BIP32_SERIALIZED_LEN];
+    size_t pk67_len = 67U;
+    int ok = 0;
+
+    VERIFY_CHECK(ctx != NULL);
+    ARG_CHECK(out != NULL);
+    ARG_CHECK(out_len != NULL);
+    ARG_CHECK(xpub != NULL);
+
+    secp521r1_ge_set_infinity(&pk);
+
+    if (!secp521r1_bip32_metadata_valid(xpub->depth, xpub->parent_fp, xpub->child_num)) {
+        goto cleanup;
+    }
+    if (!secp521r1_pubkey_load(ctx, &pk, &xpub->pubkey)) {
+        goto cleanup;
+    }
+    if (!secp521r1_eckey_pubkey_serialize(&pk, payload + 77, &pk67_len, 1) || pk67_len != 67U) {
+        goto cleanup;
+    }
+
+    secp521r1_write_be32(payload, version);
+    payload[4] = xpub->depth;
+    memcpy(payload + 5, xpub->parent_fp, 4U);
+    secp521r1_write_be32(payload + 9, xpub->child_num);
+    memcpy(payload + 13, xpub->chain_code, 64U);
+
+    ok = secp521r1_base58check_encode_internal(ctx, out, out_len, payload, sizeof(payload));
+
+cleanup:
+    secp521r1_ge_clear(&pk);
+    secp521r1_memclear_explicit(payload, sizeof(payload));
+    return ok;
+}
+
+int secp521r1_bip32_xpub_parse(
+    const secp521r1_context *ctx,
+    secp521r1_bip32_xpub *out,
+    uint32_t *version_out,
+    const char *str
+) {
+    unsigned char payload[SECP521R1_BIP32_SERIALIZED_LEN];
+    size_t payload_len = sizeof(payload);
+    secp521r1_ge pk;
+    uint32_t version;
+    uint8_t depth;
+    uint32_t child_num;
+    int ok = 0;
+
+    VERIFY_CHECK(ctx != NULL);
+    ARG_CHECK(out != NULL);
+    ARG_CHECK(str != NULL);
+
+    secp521r1_ge_set_infinity(&pk);
+
+    if (!secp521r1_base58check_decode_internal(payload, &payload_len, str) ||
+        payload_len != SECP521R1_BIP32_SERIALIZED_LEN) {
+        goto cleanup;
+    }
+    if (payload[77] != 0x02U && payload[77] != 0x03U) {
+        goto cleanup;
+    }
+
+    version = secp521r1_read_be32(payload);
+    depth = payload[4];
+    child_num = secp521r1_read_be32(payload + 9);
+    if (!secp521r1_bip32_metadata_valid(depth, payload + 5, child_num)) {
+        goto cleanup;
+    }
+    if (!secp521r1_eckey_pubkey_parse(&pk, payload + 77, 67U)) {
+        goto cleanup;
+    }
+
+    secp521r1_pubkey_save(&out->pubkey, &pk);
+    memcpy(out->chain_code, payload + 13, 64U);
+    out->depth = depth;
+    memcpy(out->parent_fp, payload + 5, 4U);
+    out->child_num = child_num;
+    if (version_out != NULL) {
+        *version_out = version;
+    }
+    ok = 1;
+
+cleanup:
+    if (!ok) {
+        memset(out, 0, sizeof(*out));
+    }
+    secp521r1_ge_clear(&pk);
+    secp521r1_memclear_explicit(payload, sizeof(payload));
+    return ok;
 }
 
 #endif /* SECP521R1_MODULE_BIP32_MAIN_H */

@@ -17,3 +17,5 @@ import Secp521r1Proofs.Protocols
 import Secp521r1Proofs.BIP32
 import Secp521r1Proofs.P2MR
 import Secp521r1Proofs.SHRINCS
+import Secp521r1Proofs.Bech32m
+import Secp521r1Proofs.Base58

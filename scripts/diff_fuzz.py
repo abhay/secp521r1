@@ -143,9 +143,19 @@ def load_c_lib():
     lib.secp521r1_bip32_neuter.argtypes = [c_vp, ctypes.POINTER(Bip32Xpub), ctypes.POINTER(Bip32Xprv)]
     lib.secp521r1_bip32_ckd_priv.argtypes = [c_vp, ctypes.POINTER(Bip32Xprv), ctypes.POINTER(Bip32Xprv), ctypes.c_uint32]
     lib.secp521r1_bip32_ckd_pub.argtypes = [c_vp, ctypes.POINTER(Bip32Xpub), ctypes.POINTER(Bip32Xpub), ctypes.c_uint32]
+    lib.secp521r1_base58check_encode.argtypes = [c_cp, ctypes.POINTER(c_sz), c_cp, c_sz]
+    lib.secp521r1_base58check_decode.argtypes = [c_cp, ctypes.POINTER(c_sz), c_cp]
+    lib.secp521r1_bip32_xprv_serialize.argtypes = [c_vp, c_cp, ctypes.POINTER(c_sz), ctypes.POINTER(Bip32Xprv), ctypes.c_uint32]
+    lib.secp521r1_bip32_xprv_parse.argtypes = [c_vp, ctypes.POINTER(Bip32Xprv), ctypes.POINTER(ctypes.c_uint32), c_cp]
+    lib.secp521r1_bip32_xpub_serialize.argtypes = [c_vp, c_cp, ctypes.POINTER(c_sz), ctypes.POINTER(Bip32Xpub), ctypes.c_uint32]
+    lib.secp521r1_bip32_xpub_parse.argtypes = [c_vp, ctypes.POINTER(Bip32Xpub), ctypes.POINTER(ctypes.c_uint32), c_cp]
 
     lib.secp521r1_p2mr_leaf_hash.argtypes = [c_vp, c_cp, ctypes.c_uint8, c_cp, c_sz]
     lib.secp521r1_p2mr_branch_hash.argtypes = [c_vp, c_cp, c_cp, c_cp]
+    lib.secp521r1_bech32m_encode.argtypes = [c_cp, ctypes.POINTER(c_sz), c_cp, c_cp, c_sz]
+    lib.secp521r1_bech32m_decode.argtypes = [c_cp, ctypes.POINTER(c_sz), c_cp, ctypes.POINTER(c_sz), c_cp]
+    lib.secp521r1_p2mr_address_encode.argtypes = [c_cp, ctypes.POINTER(c_sz), c_cp, c_cp]
+    lib.secp521r1_p2mr_address_decode.argtypes = [c_cp, c_cp, c_cp]
 
     lib.secp521r1_sha256_hash.argtypes = [c_cp, c_cp, c_sz]
     lib.secp521r1_hmac_sha256_mac.argtypes = [c_cp, c_cp, c_sz, c_cp, c_sz]
@@ -584,6 +594,156 @@ def main():
             f"hybrid_pqc_verify {s_pk.raw.hex()} {x66.raw.hex()} {msg_b.hex()} {ctx_b.hex()} {sl_buf.raw.hex()} {p521_sig.raw[:66].hex()} {p521_sig.raw[66:].hex()}"
         ) == "1"
     print("[PASS] diff-fuzz SHA-256, SHRINCS (UXMSS/BXMSS/SLH-DSA), & Hybrid PQC: exact match with Lean 4!")
+
+    # 13. Bech32m & P2MR bc1z/tb1z/bcrt1z addresses (C vs Lean)
+    bech32_charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    for i in range(40):
+        hrp = rng.choice(["a", "bc", "tb", "bcrt", "p521", "sp"])
+        d5_len = 0 if i == 0 else rng.randrange(1, 60)
+        d5 = bytes(rng.randrange(0, 32) for _ in range(d5_len))
+        out_buf = ctypes.create_string_buffer(256)
+        out_len = ctypes.c_size_t(256)
+        assert lib.secp521r1_bech32m_encode(out_buf, ctypes.byref(out_len), hrp.encode("ascii"), d5, d5_len) == 1
+        c_str = out_buf.value.decode("ascii")
+        assert len(c_str) == out_len.value
+        d5_arg = "-" if d5_len == 0 else d5.hex()
+        lean_str = oracle.query(f"bech32m_encode {hrp} {d5_arg}")
+        assert c_str == lean_str, f"bech32m_encode mismatch: C={c_str} Lean={lean_str}"
+
+        # Decode lowercase and uppercase
+        for cand in (c_str, c_str.upper()):
+            hrp_out = ctypes.create_string_buffer(96)
+            hrp_len = ctypes.c_size_t(96)
+            dec_d5 = ctypes.create_string_buffer(128)
+            dec_len = ctypes.c_size_t(128)
+            assert lib.secp521r1_bech32m_decode(hrp_out, ctypes.byref(hrp_len), dec_d5, ctypes.byref(dec_len), cand.encode("ascii")) == 1
+            assert hrp_out.value.decode("ascii") == hrp and hrp_len.value == len(hrp)
+            assert dec_d5.raw[:dec_len.value] == d5
+            assert oracle.query(f"bech32m_decode {cand}") == f"{hrp} {d5_arg}"
+
+        # Single-symbol mutation in data/checksum must be rejected by both C and Lean
+        sep = c_str.rfind("1")
+        pos = rng.randrange(sep + 1, len(c_str))
+        alt = bech32_charset[(bech32_charset.index(c_str[pos]) + rng.randrange(1, 32)) % 32]
+        bad = c_str[:pos] + alt + c_str[pos + 1:]
+        hrp_out = ctypes.create_string_buffer(96)
+        hrp_len = ctypes.c_size_t(96)
+        dec_d5 = ctypes.create_string_buffer(128)
+        dec_len = ctypes.c_size_t(128)
+        assert lib.secp521r1_bech32m_decode(hrp_out, ctypes.byref(hrp_len), dec_d5, ctypes.byref(dec_len), bad.encode("ascii")) == 0
+        assert oracle.query(f"bech32m_decode {bad}") == "err"
+
+    for hrp in ("bc", "tb", "bcrt"):
+        for _ in range(15):
+            root32 = rng.randbytes(32)
+            addr_buf = ctypes.create_string_buffer(91)
+            addr_len = ctypes.c_size_t(91)
+            assert lib.secp521r1_p2mr_address_encode(addr_buf, ctypes.byref(addr_len), hrp.encode("ascii"), root32) == 1
+            c_addr = addr_buf.value.decode("ascii")
+            assert len(c_addr) == addr_len.value == len(hrp) + 60
+            assert c_addr.startswith(f"{hrp}1z")
+            lean_addr = oracle.query(f"p2mr_addr_encode {hrp} {root32.hex()}")
+            assert c_addr == lean_addr, f"p2mr_addr mismatch: C={c_addr} Lean={lean_addr}"
+
+            for cand in (c_addr, c_addr.upper()):
+                dec_root = ctypes.create_string_buffer(32)
+                assert lib.secp521r1_p2mr_address_decode(dec_root, hrp.encode("ascii"), cand.encode("ascii")) == 1
+                assert dec_root.raw == root32
+                assert oracle.query(f"p2mr_addr_decode {hrp} {cand}") == root32.hex()
+
+            # Wrong HRP rejected by both
+            wrong_hrp = "tb" if hrp != "tb" else "bc"
+            dec_root = ctypes.create_string_buffer(32)
+            assert lib.secp521r1_p2mr_address_decode(dec_root, wrong_hrp.encode("ascii"), c_addr.encode("ascii")) == 0
+            assert oracle.query(f"p2mr_addr_decode {wrong_hrp} {c_addr}") == "err"
+    print("[PASS] diff-fuzz Bech32m & P2MR bc1z/tb1z/bcrt1z addresses: exact match with Lean 4!")
+
+    # 14. Base58Check & P-521 BIP-32 xprv5/xpub5/tprv5/tpub5 (C vs Lean)
+    b58_alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    b58_payloads = [b"", b"\x00", b"\x00\x00\x00", b"\x00\x00\x01", b"\xff" * 32] + [
+        (b"\x00" * rng.randrange(0, 4)) + rng.randbytes(rng.randrange(1, 160)) for _ in range(35)
+    ]
+    for pl in b58_payloads:
+        enc_buf = ctypes.create_string_buffer(400)
+        enc_len = ctypes.c_size_t(400)
+        assert lib.secp521r1_base58check_encode(enc_buf, ctypes.byref(enc_len), pl, len(pl)) == 1
+        c_b58 = enc_buf.value.decode("ascii")
+        assert len(c_b58) == enc_len.value
+        pl_arg = "-" if len(pl) == 0 else pl.hex()
+        lean_b58 = oracle.query(f"base58check_encode {pl_arg}")
+        assert c_b58 == lean_b58, f"base58check_encode mismatch: C={c_b58} Lean={lean_b58}"
+
+        dec_buf = ctypes.create_string_buffer(256)
+        dec_len = ctypes.c_size_t(256)
+        assert lib.secp521r1_base58check_decode(dec_buf, ctypes.byref(dec_len), c_b58.encode("ascii")) == 1
+        assert dec_buf.raw[:dec_len.value] == pl
+        assert oracle.query(f"base58check_decode {c_b58}") == pl_arg
+
+        # Single-char tamper rejected by both
+        pos = rng.randrange(0, len(c_b58))
+        alt = b58_alphabet[(b58_alphabet.index(c_b58[pos]) + rng.randrange(1, 58)) % 58]
+        bad = c_b58[:pos] + alt + c_b58[pos + 1:]
+        dec_len = ctypes.c_size_t(256)
+        assert lib.secp521r1_base58check_decode(dec_buf, ctypes.byref(dec_len), bad.encode("ascii")) == 0
+        assert oracle.query(f"base58check_decode {bad}") == "err"
+
+    BIP32_VERS = [
+        (0x98F620D7, 0x98F6AF7E, "xprv5", "xpub5"),
+        (0x8E005C3A, 0x8E00EAE1, "tprv5", "tpub5"),
+    ]
+    for _ in range(12):
+        seed_b = rng.randbytes(32)
+        cur_prv = Bip32Xprv()
+        assert lib.secp521r1_bip32_master(ctx, ctypes.byref(cur_prv), seed_b, len(seed_b)) == 1
+        # Test both master (depth 0) and derived children (hardened & normal)
+        for step in range(3):
+            if step > 0:
+                idx = ((1 << 31) + rng.randrange(0, 1000)) if step == 1 else rng.randrange(0, 1000)
+                assert lib.secp521r1_bip32_ckd_priv(ctx, ctypes.byref(cur_prv), ctypes.byref(cur_prv), idx) == 1
+            cur_pub = Bip32Xpub()
+            assert lib.secp521r1_bip32_neuter(ctx, ctypes.byref(cur_pub), ctypes.byref(cur_prv)) == 1
+            pub_buf = ctypes.create_string_buffer(bytes(cur_pub.pubkey), 132)
+            px_hex, py_hex = pubkey_xy_hex(lib, ctx, pub_buf)
+
+            ver_prv, ver_pub, pfx_prv, pfx_pub = rng.choice(BIP32_VERS)
+            fp_hex = bytes(cur_prv.parent_fp).hex()
+            cc_hex = bytes(cur_prv.chain_code).hex()
+            sk_hex = bytes(cur_prv.key).hex()
+
+            # xprv serialize & parse
+            s_buf = ctypes.create_string_buffer(204)
+            s_len = ctypes.c_size_t(204)
+            assert lib.secp521r1_bip32_xprv_serialize(ctx, s_buf, ctypes.byref(s_len), ctypes.byref(cur_prv), ver_prv) == 1
+            c_xprv = s_buf.value.decode("ascii")
+            assert len(c_xprv) == s_len.value == 202 and c_xprv.startswith(pfx_prv)
+            lean_xprv = oracle.query(f"bip32_xprv_encode {ver_prv:08x} {cur_prv.depth} {fp_hex} {cur_prv.child_num} {cc_hex} {sk_hex}")
+            assert c_xprv == lean_xprv, f"xprv mismatch: C={c_xprv} Lean={lean_xprv}"
+
+            parsed_prv = Bip32Xprv()
+            parsed_ver = ctypes.c_uint32(0)
+            assert lib.secp521r1_bip32_xprv_parse(ctx, ctypes.byref(parsed_prv), ctypes.byref(parsed_ver), c_xprv.encode("ascii")) == 1
+            assert parsed_ver.value == ver_prv and bytes(parsed_prv.key) == bytes(cur_prv.key)
+            assert oracle.query(f"bip32_xprv_decode {c_xprv}") == f"{ver_prv:08x} {cur_prv.depth} {fp_hex} {cur_prv.child_num} {cc_hex} {sk_hex}"
+
+            # xpub serialize & parse
+            s_len = ctypes.c_size_t(204)
+            assert lib.secp521r1_bip32_xpub_serialize(ctx, s_buf, ctypes.byref(s_len), ctypes.byref(cur_pub), ver_pub) == 1
+            c_xpub = s_buf.value.decode("ascii")
+            assert len(c_xpub) == s_len.value == 202 and c_xpub.startswith(pfx_pub)
+            lean_xpub = oracle.query(f"bip32_xpub_encode {ver_pub:08x} {cur_pub.depth} {fp_hex} {cur_pub.child_num} {cc_hex} {px_hex} {py_hex}")
+            assert c_xpub == lean_xpub, f"xpub mismatch: C={c_xpub} Lean={lean_xpub}"
+
+            parsed_pub = Bip32Xpub()
+            assert lib.secp521r1_bip32_xpub_parse(ctx, ctypes.byref(parsed_pub), ctypes.byref(parsed_ver), c_xpub.encode("ascii")) == 1
+            assert parsed_ver.value == ver_pub and bytes(parsed_pub.chain_code) == bytes(cur_pub.chain_code)
+            assert oracle.query(f"bip32_xpub_decode {c_xpub}") == f"{ver_pub:08x} {cur_pub.depth} {fp_hex} {cur_pub.child_num} {cc_hex} {px_hex} {py_hex}"
+
+            # Cross-type rejection on both C and Lean
+            assert lib.secp521r1_bip32_xprv_parse(ctx, ctypes.byref(parsed_prv), None, c_xpub.encode("ascii")) == 0
+            assert oracle.query(f"bip32_xprv_decode {c_xpub}") == "err"
+            assert lib.secp521r1_bip32_xpub_parse(ctx, ctypes.byref(parsed_pub), None, c_xprv.encode("ascii")) == 0
+            assert oracle.query(f"bip32_xpub_decode {c_xprv}") == "err"
+    print("[PASS] diff-fuzz Base58Check & P-521 BIP-32 xprv5/xpub5/tprv5/tpub5: exact match with Lean 4!")
 
     oracle.close()
     lib.secp521r1_context_destroy(ctx)

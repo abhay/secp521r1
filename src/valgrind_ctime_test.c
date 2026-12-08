@@ -235,6 +235,37 @@ static void run_tests(secp521r1_context *ctx, unsigned char key[66]) {
         ret = secp521r1_bip32_ckd_priv(ctx, &child_n, &child_h, 0U);
         CT_UNTAINT(&ret, sizeof(ret));
         CHECK(ret == 1);
+
+        /* Base58Check xprv serialization with tainted key & chain_code (public metadata defined). */
+        {
+            char xprv_str[SECP521R1_BIP32_BASE58_MAX_LEN];
+            size_t xprv_len = sizeof(xprv_str);
+            secp521r1_bip32_xprv rt;
+            uint32_t ver_rt = 0U;
+
+            CT_UNTAINT(&child_n.depth, sizeof(child_n.depth));
+            CT_UNTAINT(child_n.parent_fp, sizeof(child_n.parent_fp));
+            CT_UNTAINT(&child_n.child_num, sizeof(child_n.child_num));
+            CT_TAINT(child_n.key, sizeof(child_n.key));
+            CT_TAINT(child_n.chain_code, sizeof(child_n.chain_code));
+
+            ret = secp521r1_bip32_xprv_serialize(
+                ctx, xprv_str, &xprv_len, &child_n, SECP521R1_BIP32_VERSION_MAINNET_PRV);
+            CT_UNTAINT(&ret, sizeof(ret));
+            CT_UNTAINT(&xprv_len, sizeof(xprv_len));
+            CT_UNTAINT(xprv_str, sizeof(xprv_str));
+            CHECK(ret == 1);
+            CHECK(xprv_len == 202U);
+
+            CHECK(secp521r1_bip32_xprv_parse(ctx, &rt, &ver_rt, xprv_str) == 1);
+            CHECK(ver_rt == SECP521R1_BIP32_VERSION_MAINNET_PRV);
+            CT_UNTAINT(child_n.key, sizeof(child_n.key));
+            CT_UNTAINT(child_n.chain_code, sizeof(child_n.chain_code));
+            CHECK(memcmp(rt.key, child_n.key, sizeof(rt.key)) == 0);
+            CHECK(memcmp(rt.chain_code, child_n.chain_code, sizeof(rt.chain_code)) == 0);
+            CHECK(rt.depth == child_n.depth && rt.child_num == child_n.child_num);
+            CHECK(memcmp(rt.parent_fp, child_n.parent_fp, sizeof(rt.parent_fp)) == 0);
+        }
     }
 #endif
 
