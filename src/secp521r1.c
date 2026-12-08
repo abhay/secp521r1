@@ -3,6 +3,7 @@
 #include "../include/secp521r1.h"
 
 #include "util.h"
+#include "modinv64_impl.h"
 #include "hash_impl.h"
 #include "field_impl.h"
 #include "scalar_impl.h"

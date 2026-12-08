@@ -336,7 +336,7 @@ static void secp521r1_ge_set_gej_var(secp521r1_ge *r, const secp521r1_gej *a) {
         secp521r1_ge_set_infinity(r);
         return;
     }
-    secp521r1_fe_inv(&zinv, &a->z);
+    secp521r1_fe_inv_var(&zinv, &a->z);
     secp521r1_fe_sqr(&zinv2, &zinv);
     secp521r1_fe_mul(&zinv3, &zinv2, &zinv);
     secp521r1_fe_mul(&r->x, &a->x, &zinv2);

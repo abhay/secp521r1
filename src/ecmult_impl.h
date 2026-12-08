@@ -354,7 +354,7 @@ static void secp521r1_ge_set_all_gej_var(secp521r1_ge *r, const secp521r1_gej *a
         }
     }
 
-    secp521r1_fe_inv(&inv, &prod[len - 1]);
+    secp521r1_fe_inv_var(&inv, &prod[len - 1]);
 
     /* Backward sweep recovers each Z_i^-1 and converts (X_i, Y_i, Z_i) -> (X_i/Z_i^2, Y_i/Z_i^3). */
     for (i = len; i > 0; i--) {

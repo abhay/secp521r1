@@ -1,6 +1,7 @@
 #ifndef SECP521R1_SCALAR_IMPL_H
 #define SECP521R1_SCALAR_IMPL_H
 
+#include "modinv64_impl.h"
 #include "scalar.h"
 #include "spec_generated.h"
 #include "util.h"
@@ -186,7 +187,56 @@ static int secp521r1_scalar_add(secp521r1_scalar *r, const secp521r1_scalar *a, 
     return ov;
 }
 
-/* Constant-time inversion mod n: a^(n - 2) mod n via 4-bit fixed-window exponentiation.
+#ifdef SECP521R1_MODINV64_AVAILABLE
+/* Exact mirror of Secp521r1.SafeGCD.scalar_to_signed62_exact. */
+static void secp521r1_scalar_to_signed62(secp521r1_modinv64_signed62 *r, const secp521r1_scalar *a) {
+    const uint64_t M62 = SECP521R1_MODINV64_M62_U;
+    r->v[0] = (int64_t)(a->d[0] & M62);
+    r->v[1] = (int64_t)(((a->d[0] >> 62) | (a->d[1] << 2))  & M62);
+    r->v[2] = (int64_t)(((a->d[1] >> 60) | (a->d[2] << 4))  & M62);
+    r->v[3] = (int64_t)(((a->d[2] >> 58) | (a->d[3] << 6))  & M62);
+    r->v[4] = (int64_t)(((a->d[3] >> 56) | (a->d[4] << 8))  & M62);
+    r->v[5] = (int64_t)(((a->d[4] >> 54) | (a->d[5] << 10)) & M62);
+    r->v[6] = (int64_t)(((a->d[5] >> 52) | (a->d[6] << 12)) & M62);
+    r->v[7] = (int64_t)(((a->d[6] >> 50) | (a->d[7] << 14)) & M62);
+    r->v[8] = (int64_t)((a->d[7] >> 48)  | (a->d[8] << 16));
+}
+
+/* Exact mirror of Secp521r1.SafeGCD.signed62_to_scalar_exact. */
+static void secp521r1_scalar_from_signed62(secp521r1_scalar *r, const secp521r1_modinv64_signed62 *a) {
+    uint64_t v0 = (uint64_t)a->v[0], v1 = (uint64_t)a->v[1], v2 = (uint64_t)a->v[2];
+    uint64_t v3 = (uint64_t)a->v[3], v4 = (uint64_t)a->v[4], v5 = (uint64_t)a->v[5];
+    uint64_t v6 = (uint64_t)a->v[6], v7 = (uint64_t)a->v[7], v8 = (uint64_t)a->v[8];
+    r->d[0] = v0 | (v1 << 62);
+    r->d[1] = (v1 >> 2)  | (v2 << 60);
+    r->d[2] = (v2 >> 4)  | (v3 << 58);
+    r->d[3] = (v3 >> 6)  | (v4 << 56);
+    r->d[4] = (v4 >> 8)  | (v5 << 54);
+    r->d[5] = (v5 >> 10) | (v6 << 52);
+    r->d[6] = (v6 >> 12) | (v7 << 50);
+    r->d[7] = (v7 >> 14) | (v8 << 48);
+    r->d[8] = v8 >> 16;
+}
+
+/* Constant-time inversion mod n via Bernstein-Yang safegcd (modinv64). */
+static void secp521r1_scalar_inverse(secp521r1_scalar *r, const secp521r1_scalar *a) {
+    secp521r1_modinv64_signed62 s;
+    (void)secp521r1_scalar_sqr;
+    secp521r1_scalar_to_signed62(&s, a);
+    secp521r1_modinv64(&s, &secp521r1_const_modinfo_scalar);
+    secp521r1_scalar_from_signed62(r, &s);
+    secp521r1_memclear_explicit(&s, sizeof(s));
+}
+
+/* Variable-time inversion mod n via Bernstein-Yang safegcd (modinv64_var). */
+static void secp521r1_scalar_inverse_var(secp521r1_scalar *r, const secp521r1_scalar *a) {
+    secp521r1_modinv64_signed62 s;
+    secp521r1_scalar_to_signed62(&s, a);
+    secp521r1_modinv64_var(&s, &secp521r1_const_modinfo_scalar);
+    secp521r1_scalar_from_signed62(r, &s);
+}
+#else
+/* Constant-time inversion fallback mod n: a^(n - 2) mod n via 4-bit fixed-window exponentiation.
  * n - 2 has 260 leading 1-bits, so we compute a^(2^260 - 1) in 260 squarings + 11 muls,
  * then process the remaining 261 bits (bits 260..0) in 4-bit windows with constant-time table lookup. */
 static void secp521r1_scalar_inverse(secp521r1_scalar *r, const secp521r1_scalar *a) {
@@ -339,7 +389,7 @@ static void secp521r1_scalar_mod_sub_n(uint64_t x[9], const uint64_t y[9]) {
     }
 }
 
-/* Variable-time binary extended GCD inversion mod n for public scalars (ECDSA verify/recover).
+/* Variable-time binary extended GCD inversion fallback mod n for public scalars.
  * Exact mirror of kernel-verified Secp521r1.ScalarInvVar.scalarInvVar. */
 static void secp521r1_scalar_inverse_var(secp521r1_scalar *r, const secp521r1_scalar *a) {
     uint64_t u[9], v[9], x1[9], x2[9];
@@ -390,6 +440,7 @@ static void secp521r1_scalar_inverse_var(secp521r1_scalar *r, const secp521r1_sc
         }
     }
 }
+#endif
 
 static void secp521r1_scalar_negate(secp521r1_scalar *r, const secp521r1_scalar *a) {
     uint64_t nz_mask = ~secp521r1_ct_mask_u64(secp521r1_scalar_is_zero(a));

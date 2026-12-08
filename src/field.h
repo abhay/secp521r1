@@ -42,6 +42,7 @@ static void secp521r1_fe_half(secp521r1_fe *r);
 static void secp521r1_fe_mul(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b);
 static void secp521r1_fe_sqr(secp521r1_fe *r, const secp521r1_fe *a);
 static void secp521r1_fe_inv(secp521r1_fe *r, const secp521r1_fe *a);
+static void secp521r1_fe_inv_var(secp521r1_fe *r, const secp521r1_fe *a);
 static int secp521r1_fe_sqrt(secp521r1_fe *r, const secp521r1_fe *a);
 static void secp521r1_fe_cmov(secp521r1_fe *r, const secp521r1_fe *a, int flag);
 

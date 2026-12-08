@@ -117,6 +117,31 @@ static void secp521r1_shrincs_pk_midstate_init(secp521r1_sha256 *mid, const unsi
     secp521r1_sha256_write(mid, blk, 64);
 }
 
+static SECP521R1_INLINE void secp521r1_shrincs_write_st16(unsigned char out16[16], const uint32_t st[8]) {
+    secp521r1_write_be32(out16 + 0,  st[0]);
+    secp521r1_write_be32(out16 + 4,  st[1]);
+    secp521r1_write_be32(out16 + 8,  st[2]);
+    secp521r1_write_be32(out16 + 12, st[3]);
+}
+
+/* Single-block SHA-256 padding after 64-byte pk_midstate:
+ *   adrs(22) || payload(16) -> 64 + 38 = 102 bytes = 816 bits = 0x0330
+ *   adrs(22) || left(16) || right(16) -> 64 + 54 = 118 bytes = 944 bits = 0x03b0 */
+static SECP521R1_INLINE void secp521r1_shrincs_init_blk16(unsigned char blk[64]) {
+    blk[38] = 0x80U;
+    memset(blk + 39, 0, 23);
+    blk[62] = 0x03U;
+    blk[63] = 0x30U;
+}
+
+static SECP521R1_INLINE void secp521r1_shrincs_init_blk32(unsigned char blk[64]) {
+    blk[54] = 0x80U;
+    memset(blk + 55, 0, 7);
+    blk[62] = 0x03U;
+    blk[63] = 0xb0U;
+}
+
+/* Multi-block tweakable hash for public payloads (WOTS PK compression, FORS roots). */
 static void secp521r1_shrincs_tweak_hash(unsigned char *out16, const secp521r1_sha256 *pk_mid, const unsigned char adrs22[22], const unsigned char *payload, size_t payload_len) {
     secp521r1_sha256 sha = *pk_mid;
     unsigned char digest[32];
@@ -124,20 +149,65 @@ static void secp521r1_shrincs_tweak_hash(unsigned char *out16, const secp521r1_s
     secp521r1_sha256_write(&sha, payload, payload_len);
     secp521r1_sha256_finalize(&sha, digest);
     memcpy(out16, digest, 16);
-    secp521r1_sha256_clear(&sha);
-    secp521r1_memclear_explicit(digest, sizeof(digest));
 }
 
+/* Direct 1-block tweakable hash for 16-byte payloads (adrs22 || payload16). */
+static void secp521r1_shrincs_tweak_hash16(unsigned char *out16, const secp521r1_sha256 *pk_mid, const unsigned char adrs22[22], const unsigned char *payload16, int is_secret) {
+    unsigned char blk[64];
+    uint32_t st[8];
+
+    memcpy(blk, adrs22, 22);
+    memcpy(blk + 22, payload16, 16);
+    secp521r1_shrincs_init_blk16(blk);
+    memcpy(st, pk_mid->s, 32);
+    secp521r1_sha256_transform(st, blk);
+    secp521r1_shrincs_write_st16(out16, st);
+    if (is_secret) {
+        secp521r1_memclear_explicit(blk, sizeof(blk));
+        secp521r1_memclear_explicit(st, sizeof(st));
+    }
+}
+
+/* 4-way direct 1-block tweakable hash for 16-byte payloads. */
+static void secp521r1_shrincs_tweak_hash16_4x(
+    unsigned char out16[4][16],
+    const secp521r1_sha256 *pk_mid,
+    unsigned char adrs22[4][22],
+    const unsigned char *const payload16[4],
+    int is_secret
+) {
+    unsigned char blk[4][64];
+    uint32_t st[4][8];
+    int k;
+
+    for (k = 0; k < 4; k++) {
+        memcpy(blk[k], adrs22[k], 22);
+        memcpy(blk[k] + 22, payload16[k], 16);
+        secp521r1_shrincs_init_blk16(blk[k]);
+        memcpy(st[k], pk_mid->s, 32);
+    }
+    secp521r1_sha256_transform_4x(st, blk);
+    for (k = 0; k < 4; k++) {
+        secp521r1_shrincs_write_st16(out16[k], st[k]);
+    }
+    if (is_secret) {
+        secp521r1_memclear_explicit(blk, sizeof(blk));
+        secp521r1_memclear_explicit(st, sizeof(st));
+    }
+}
+
+/* Direct 1-block tweakable hash for two 16-byte Merkle child nodes. */
 static void secp521r1_shrincs_tweak_hash2(unsigned char *out16, const secp521r1_sha256 *pk_mid, const unsigned char adrs22[22], const unsigned char *left16, const unsigned char *right16) {
-    secp521r1_sha256 sha = *pk_mid;
-    unsigned char digest[32];
-    secp521r1_sha256_write(&sha, adrs22, 22);
-    secp521r1_sha256_write(&sha, left16, 16);
-    secp521r1_sha256_write(&sha, right16, 16);
-    secp521r1_sha256_finalize(&sha, digest);
-    memcpy(out16, digest, 16);
-    secp521r1_sha256_clear(&sha);
-    secp521r1_memclear_explicit(digest, sizeof(digest));
+    unsigned char blk[64];
+    uint32_t st[8];
+
+    memcpy(blk, adrs22, 22);
+    memcpy(blk + 22, left16, 16);
+    memcpy(blk + 38, right16, 16);
+    secp521r1_shrincs_init_blk32(blk);
+    memcpy(st, pk_mid->s, 32);
+    secp521r1_sha256_transform(st, blk);
+    secp521r1_shrincs_write_st16(out16, st);
 }
 
 /* Message-hashing and PRF_msg primitives for stateless (sl) and stateful (sf) paths. */
@@ -330,22 +400,94 @@ static void secp521r1_shrincs_wots_tw_msg_to_indexes(uint32_t idxs[SECP521R1_SPE
     idxs[34] = csum & 15U;
 }
 
-static void secp521r1_shrincs_wots_tw_chain(
-    unsigned char node16[16],
-    uint32_t start,
-    uint32_t stop,
+/* Dynamic 4-lane scheduler for variable-length Winternitz chains (WOTS-TW & WOTS+C).
+ * Lane scheduling depends only on public chain bounds starts[i] and stops[i]. */
+static void secp521r1_shrincs_wots_chains_var(
+    unsigned char *slots,
+    const uint32_t *starts,
+    const uint32_t *stops,
+    uint32_t count,
     const secp521r1_sha256 *pk_mid,
-    unsigned int layer,
-    uint64_t tree_addr,
-    uint32_t kp_idx,
-    uint32_t chain_idx
+    unsigned int height,
+    uint64_t idx,
+    unsigned int adrs_type,
+    uint32_t w1,
+    int is_secret
 ) {
-    uint32_t j;
-    unsigned char adrs[22];
+    unsigned char blk[4][64];
+    uint32_t st[4][8];
+    uint32_t lane_chain[4];
+    uint32_t lane_j[4];
+    uint32_t lane_stop[4];
+    uint32_t next_chain = 0;
+    int active = 0;
+    int k;
 
-    for (j = start; j < stop; j++) {
-        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_HASH, kp_idx, chain_idx, j);
-        secp521r1_shrincs_tweak_hash(node16, pk_mid, adrs, node16, 16);
+    memset(blk, 0, sizeof(blk));
+    for (k = 0; k < 4; k++) {
+        secp521r1_shrincs_pack_adrs(blk[k], height, idx, adrs_type, w1, 0U, 0U);
+        secp521r1_shrincs_init_blk16(blk[k]);
+    }
+
+    for (;;) {
+        while (active < 4) {
+            while (next_chain < count && starts[next_chain] >= stops[next_chain]) {
+                next_chain++;
+            }
+            if (next_chain >= count) {
+                break;
+            }
+            lane_chain[active] = next_chain;
+            lane_j[active] = starts[next_chain];
+            lane_stop[active] = stops[next_chain];
+            secp521r1_write_be32(blk[active] + 14, next_chain);
+            secp521r1_write_be32(blk[active] + 18, lane_j[active]);
+            memcpy(blk[active] + 22, slots + (size_t)next_chain * 16U, 16);
+            active++;
+            next_chain++;
+        }
+        if (active == 0) {
+            break;
+        }
+
+        for (k = 0; k < active; k++) {
+            memcpy(st[k], pk_mid->s, 32);
+        }
+        if (active == 4) {
+            secp521r1_sha256_transform_4x(st, blk);
+        } else if (active == 3) {
+            memcpy(st[3], pk_mid->s, 32);
+            secp521r1_sha256_transform_4x(st, blk);
+        } else if (active == 2) {
+            secp521r1_sha256_transform_2x(st, blk);
+        } else {
+            secp521r1_sha256_transform(st[0], blk[0]);
+        }
+
+        k = 0;
+        while (k < active) {
+            lane_j[k]++;
+            if (lane_j[k] == lane_stop[k]) {
+                secp521r1_shrincs_write_st16(slots + (size_t)lane_chain[k] * 16U, st[k]);
+                active--;
+                if (k < active) {
+                    lane_chain[k] = lane_chain[active];
+                    lane_j[k] = lane_j[active];
+                    lane_stop[k] = lane_stop[active];
+                    memcpy(blk[k] + 14, blk[active] + 14, 24);
+                    memcpy(st[k], st[active], 32);
+                }
+            } else {
+                secp521r1_write_be32(blk[k] + 18, lane_j[k]);
+                secp521r1_shrincs_write_st16(blk[k] + 22, st[k]);
+                k++;
+            }
+        }
+    }
+
+    if (is_secret) {
+        secp521r1_memclear_explicit(blk, sizeof(blk));
+        secp521r1_memclear_explicit(st, sizeof(st));
     }
 }
 
@@ -358,18 +500,123 @@ static void secp521r1_shrincs_wots_tw_pk_gen(
     uint32_t kp_idx
 ) {
     unsigned char buf[SECP521R1_SPEC_SHRINCS_WOTS_TW_CHAINS_SZ];
+    unsigned char blk[4][64];
+    uint32_t st[4][8];
     unsigned char adrs[22];
-    uint32_t i;
+    uint32_t base, j;
+    int k;
 
-    for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT; i++) {
-        unsigned char *slot = buf + (size_t)i * 16U;
-        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PRF, kp_idx, i, 0U);
-        secp521r1_shrincs_tweak_hash(slot, pk_mid, adrs, sk_seed16, 16);
-        secp521r1_shrincs_wots_tw_chain(slot, 0U, 15U, pk_mid, layer, tree_addr, kp_idx, i);
+    for (k = 0; k < 4; k++) {
+        secp521r1_shrincs_pack_adrs(blk[k], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PRF, kp_idx, 0U, 0U);
+        secp521r1_shrincs_init_blk16(blk[k]);
     }
+
+    for (base = 0; base < SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT; base += 4U) {
+        uint32_t rem = SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT - base;
+        int n = (rem >= 4U) ? 4 : (int)rem;
+        for (k = 0; k < 4; k++) {
+            uint32_t ci = base + ((k < n) ? (uint32_t)k : 0U);
+            blk[k][9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PRF;
+            secp521r1_write_be32(blk[k] + 14, ci);
+            secp521r1_write_be32(blk[k] + 18, 0U);
+            memcpy(blk[k] + 22, sk_seed16, 16);
+            memcpy(st[k], pk_mid->s, 32);
+        }
+        secp521r1_sha256_transform_4x(st, blk);
+
+        for (k = 0; k < 4; k++) {
+            blk[k][9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_HASH;
+        }
+        for (j = 0; j < 15U; j++) {
+            for (k = 0; k < 4; k++) {
+                secp521r1_write_be32(blk[k] + 18, j);
+                secp521r1_shrincs_write_st16(blk[k] + 22, st[k]);
+                memcpy(st[k], pk_mid->s, 32);
+            }
+            secp521r1_sha256_transform_4x(st, blk);
+        }
+        for (k = 0; k < n; k++) {
+            secp521r1_shrincs_write_st16(buf + (size_t)(base + (uint32_t)k) * 16U, st[k]);
+        }
+    }
+
+    secp521r1_memclear_explicit(blk, sizeof(blk));
+    secp521r1_memclear_explicit(st, sizeof(st));
+
     secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PK, kp_idx, 0U, 0U);
     secp521r1_shrincs_tweak_hash(out16, pk_mid, adrs, buf, sizeof(buf));
-    secp521r1_memclear_explicit(buf, sizeof(buf));
+}
+
+/* Batch 4 consecutive WOTS-TW leaves (kp_base .. kp_base + 3) in lockstep:
+ * 35 chains x 4 leaves = 100% 4-lane utilization, plus 4-way 10-block PK compression. */
+static void secp521r1_shrincs_wots_tw_pk_gen_4x(
+    unsigned char out16[4][16],
+    const unsigned char *sk_seed16,
+    const secp521r1_sha256 *pk_mid,
+    unsigned int layer,
+    uint64_t tree_addr,
+    uint32_t kp_base
+) {
+    /* 22-byte ADRS + 560-byte endpoints = 582 bytes -> 10 SHA-256 blocks (640B).
+     * Total message length with 64-byte pk_mid: 64 + 582 = 646 bytes = 5168 bits = 0x1430. */
+    unsigned char pk_msg[4][640];
+    unsigned char blk[4][64];
+    uint32_t st[4][8];
+    uint32_t i, j, b;
+    int k;
+
+    for (k = 0; k < 4; k++) {
+        secp521r1_shrincs_pack_adrs(pk_msg[k], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PK, kp_base + (uint32_t)k, 0U, 0U);
+        pk_msg[k][582] = 0x80U;
+        memset(pk_msg[k] + 583, 0, 55);
+        pk_msg[k][638] = 0x14U;
+        pk_msg[k][639] = 0x30U;
+
+        secp521r1_shrincs_pack_adrs(blk[k], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PRF, kp_base + (uint32_t)k, 0U, 0U);
+        secp521r1_shrincs_init_blk16(blk[k]);
+    }
+
+    for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT; i++) {
+        for (k = 0; k < 4; k++) {
+            blk[k][9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PRF;
+            secp521r1_write_be32(blk[k] + 14, i);
+            secp521r1_write_be32(blk[k] + 18, 0U);
+            memcpy(blk[k] + 22, sk_seed16, 16);
+            memcpy(st[k], pk_mid->s, 32);
+        }
+        secp521r1_sha256_transform_4x(st, blk);
+
+        for (k = 0; k < 4; k++) {
+            blk[k][9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_HASH;
+        }
+        for (j = 0; j < 15U; j++) {
+            for (k = 0; k < 4; k++) {
+                secp521r1_write_be32(blk[k] + 18, j);
+                secp521r1_shrincs_write_st16(blk[k] + 22, st[k]);
+                memcpy(st[k], pk_mid->s, 32);
+            }
+            secp521r1_sha256_transform_4x(st, blk);
+        }
+        for (k = 0; k < 4; k++) {
+            secp521r1_shrincs_write_st16(pk_msg[k] + 22U + (size_t)i * 16U, st[k]);
+        }
+    }
+
+    secp521r1_memclear_explicit(blk, sizeof(blk));
+    secp521r1_memclear_explicit(st, sizeof(st));
+
+    for (k = 0; k < 4; k++) {
+        memcpy(st[k], pk_mid->s, 32);
+    }
+    for (b = 0; b < 10U; b++) {
+        for (k = 0; k < 4; k++) {
+            memcpy(blk[k], pk_msg[k] + (size_t)b * 64U, 64);
+        }
+        secp521r1_sha256_transform_4x(st, blk);
+    }
+    for (k = 0; k < 4; k++) {
+        secp521r1_shrincs_write_st16(out16[k], st[k]);
+    }
 }
 
 static void secp521r1_shrincs_wots_tw_sign(
@@ -381,17 +628,38 @@ static void secp521r1_shrincs_wots_tw_sign(
     uint64_t tree_addr,
     uint32_t kp_idx
 ) {
+    uint32_t starts[SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT];
     uint32_t idxs[SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT];
-    unsigned char adrs[22];
-    uint32_t i;
+    unsigned char adrs4[4][22];
+    const unsigned char *seeds4[4];
+    unsigned char out4[4][16];
+    uint32_t base;
+    int k;
 
     secp521r1_shrincs_wots_tw_msg_to_indexes(idxs, msg16);
-    for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT; i++) {
-        unsigned char *slot = sig_out + (size_t)i * 16U;
-        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PRF, kp_idx, i, 0U);
-        secp521r1_shrincs_tweak_hash(slot, pk_mid, adrs, sk_seed16, 16);
-        secp521r1_shrincs_wots_tw_chain(slot, 0U, idxs[i], pk_mid, layer, tree_addr, kp_idx, i);
+    memset(starts, 0, sizeof(starts));
+    for (k = 0; k < 4; k++) {
+        seeds4[k] = sk_seed16;
     }
+
+    for (base = 0; base < SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT; base += 4U) {
+        uint32_t rem = SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT - base;
+        int n = (rem >= 4U) ? 4 : (int)rem;
+        for (k = 0; k < 4; k++) {
+            uint32_t ci = base + ((k < n) ? (uint32_t)k : 0U);
+            secp521r1_shrincs_pack_adrs(adrs4[k], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PRF, kp_idx, ci, 0U);
+        }
+        secp521r1_shrincs_tweak_hash16_4x(out4, pk_mid, adrs4, seeds4, 1);
+        for (k = 0; k < n; k++) {
+            memcpy(sig_out + (size_t)(base + (uint32_t)k) * 16U, out4[k], 16);
+        }
+    }
+    secp521r1_memclear_explicit(out4, sizeof(out4));
+
+    secp521r1_shrincs_wots_chains_var(
+        sig_out, starts, idxs, SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT,
+        pk_mid, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_HASH, kp_idx, 1
+    );
 }
 
 static void secp521r1_shrincs_wots_tw_pk_from_sig(
@@ -404,69 +672,84 @@ static void secp521r1_shrincs_wots_tw_pk_from_sig(
     uint32_t kp_idx
 ) {
     uint32_t idxs[SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT];
+    uint32_t stops[SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT];
     unsigned char buf[SECP521R1_SPEC_SHRINCS_WOTS_TW_CHAINS_SZ];
     unsigned char adrs[22];
     uint32_t i;
 
     secp521r1_shrincs_wots_tw_msg_to_indexes(idxs, msg16);
     for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT; i++) {
-        unsigned char *slot = buf + (size_t)i * 16U;
-        memcpy(slot, sig + (size_t)i * 16U, 16);
-        secp521r1_shrincs_wots_tw_chain(slot, idxs[i], 15U, pk_mid, layer, tree_addr, kp_idx, i);
+        stops[i] = 15U;
     }
+    memcpy(buf, sig, sizeof(buf));
+    secp521r1_shrincs_wots_chains_var(
+        buf, idxs, stops, SECP521R1_SPEC_SHRINCS_WOTS_TW_COUNT,
+        pk_mid, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_HASH, kp_idx, 0
+    );
     secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_WOTS_TW_PK, kp_idx, 0U, 0U);
     secp521r1_shrincs_tweak_hash(out16, pk_mid, adrs, buf, sizeof(buf));
 }
 
 /* WOTS+C (stateful constant-sum Winternitz chains). */
 
-static void secp521r1_shrincs_wots_c_chain(
-    unsigned char node16[16],
-    uint32_t start,
-    uint32_t stop,
-    const secp521r1_sha256 *pk_mid,
-    unsigned int node_h,
-    uint64_t node_i,
-    uint32_t chain_idx
-) {
-    uint32_t j;
-    unsigned char adrs[22];
-
-    for (j = start; j < stop; j++) {
-        secp521r1_shrincs_pack_adrs(adrs, node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_HASH, 0U, chain_idx, j);
-        secp521r1_shrincs_tweak_hash(node16, pk_mid, adrs, node16, 16);
-    }
+/* Single-block SHA-256 layout for H_grind after 64-byte pk_midstate:
+ * buf52(52B) || 0x80 || 0x00*9 || be16(928 = 0x03a0) since (64 + 52) * 8 = 928. */
+static void secp521r1_shrincs_h_grind_init_blk(unsigned char blk[64], unsigned int node_h, uint64_t node_i, const unsigned char digest32[32]) {
+    blk[0] = (unsigned char)node_h;
+    secp521r1_write_be64(blk + 1, node_i);
+    blk[9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SF_WOTS_C_GRIND;
+    memcpy(blk + 10, digest32, 32);
+    memset(blk + 42, 0, 10);
+    blk[52] = 0x80U;
+    memset(blk + 53, 0, 9);
+    blk[62] = 0x03U;
+    blk[63] = 0xa0U;
 }
 
-static void secp521r1_shrincs_h_grind_init_buf(unsigned char buf52[52], unsigned int node_h, uint64_t node_i, const unsigned char digest32[32]) {
-    buf52[0] = (unsigned char)node_h;
-    secp521r1_write_be64(buf52 + 1, node_i);
-    buf52[9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SF_WOTS_C_GRIND;
-    memcpy(buf52 + 10, digest32, 32);
-    memset(buf52 + 42, 0, 10);
+static SECP521R1_INLINE uint32_t secp521r1_shrincs_u32_nibble_sum(uint32_t w) {
+    uint32_t s = (w & UINT32_C(0x0f0f0f0f)) + ((w >> 4) & UINT32_C(0x0f0f0f0f));
+    s = (s & UINT32_C(0x00ff00ff)) + ((s >> 8) & UINT32_C(0x00ff00ff));
+    return (s + (s >> 16)) & UINT32_C(0xffff);
+}
+
+static SECP521R1_INLINE void secp521r1_shrincs_st_to_wots_c_idxs(uint32_t idxs[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT], const uint32_t st[8]) {
+    int w;
+    for (w = 0; w < 4; w++) {
+        uint32_t v = st[w];
+        size_t off = (size_t)w * 8U;
+        idxs[off + 0] = (v >> 28) & 15U;
+        idxs[off + 1] = (v >> 24) & 15U;
+        idxs[off + 2] = (v >> 20) & 15U;
+        idxs[off + 3] = (v >> 16) & 15U;
+        idxs[off + 4] = (v >> 12) & 15U;
+        idxs[off + 5] = (v >> 8)  & 15U;
+        idxs[off + 6] = (v >> 4)  & 15U;
+        idxs[off + 7] = v & 15U;
+    }
 }
 
 static int secp521r1_shrincs_wots_c_try_ctr(
     uint32_t idxs[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT],
     const secp521r1_sha256 *pk_mid,
-    unsigned char buf52[52],
+    unsigned char blk[64],
     uint32_t ctr
 ) {
-    secp521r1_sha256 sha = *pk_mid;
-    unsigned char hashed[32];
-    uint32_t sum = 0;
-    unsigned int i;
+    uint32_t st[8];
+    uint32_t sum;
 
-    buf52[50] = (unsigned char)(ctr >> 8);
-    buf52[51] = (unsigned char)(ctr & 0xffU);
-    secp521r1_sha256_write(&sha, buf52, 52);
-    secp521r1_sha256_finalize(&sha, hashed);
-    secp521r1_shrincs_base2b(idxs, hashed, 16, SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_BITS, SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT);
-
-    for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT; i++) {
-        sum += idxs[i];
+    blk[50] = (unsigned char)(ctr >> 8);
+    blk[51] = (unsigned char)(ctr & 0xffU);
+    memcpy(st, pk_mid->s, 32);
+    secp521r1_sha256_transform(st, blk);
+    sum = secp521r1_shrincs_u32_nibble_sum(st[0])
+        + secp521r1_shrincs_u32_nibble_sum(st[1])
+        + secp521r1_shrincs_u32_nibble_sum(st[2])
+        + secp521r1_shrincs_u32_nibble_sum(st[3]);
+    if (sum != SECP521R1_SPEC_SHRINCS_WOTS_C_CONST_SUM) {
+        return 0;
     }
-    return sum == SECP521R1_SPEC_SHRINCS_WOTS_C_CONST_SUM;
+    secp521r1_shrincs_st_to_wots_c_idxs(idxs, st);
+    return 1;
 }
 
 static int secp521r1_shrincs_wots_c_grind(
@@ -477,14 +760,33 @@ static int secp521r1_shrincs_wots_c_grind(
     unsigned int node_h,
     uint64_t node_i
 ) {
-    unsigned char buf52[52];
+    unsigned char blk[4][64];
+    uint32_t st[4][8];
     uint32_t ctr;
+    int k;
 
-    secp521r1_shrincs_h_grind_init_buf(buf52, node_h, node_i, digest32);
-    for (ctr = 0; ctr < 65536U; ctr++) {
-        if (secp521r1_shrincs_wots_c_try_ctr(idxs, pk_mid, buf52, ctr)) {
-            *ctr_out = ctr;
-            return 1;
+    for (k = 0; k < 4; k++) {
+        secp521r1_shrincs_h_grind_init_blk(blk[k], node_h, node_i, digest32);
+    }
+
+    for (ctr = 0; ctr < 65536U; ctr += 4U) {
+        for (k = 0; k < 4; k++) {
+            uint32_t c = ctr + (uint32_t)k;
+            blk[k][50] = (unsigned char)(c >> 8);
+            blk[k][51] = (unsigned char)(c & 0xffU);
+            memcpy(st[k], pk_mid->s, 32);
+        }
+        secp521r1_sha256_transform_4x(st, blk);
+        for (k = 0; k < 4; k++) {
+            uint32_t sum = secp521r1_shrincs_u32_nibble_sum(st[k][0])
+                         + secp521r1_shrincs_u32_nibble_sum(st[k][1])
+                         + secp521r1_shrincs_u32_nibble_sum(st[k][2])
+                         + secp521r1_shrincs_u32_nibble_sum(st[k][3]);
+            if (sum == SECP521R1_SPEC_SHRINCS_WOTS_C_CONST_SUM) {
+                secp521r1_shrincs_st_to_wots_c_idxs(idxs, st[k]);
+                *ctr_out = ctr + (uint32_t)k;
+                return 1;
+            }
         }
     }
     return 0;
@@ -500,19 +802,51 @@ static void secp521r1_shrincs_wots_c_pk_gen(
     unsigned int tree_depth
 ) {
     unsigned char buf[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAINS_SIZE];
+    unsigned char blk[4][64];
+    uint32_t st[4][8];
     unsigned char adrs[22];
     uint32_t w1 = ((uint32_t)(tree_balanced ? 1U : 0U) << 24) | ((uint32_t)tree_depth << 16);
-    uint32_t i;
+    uint32_t base, j;
+    int k;
 
-    for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT; i++) {
-        unsigned char *slot = buf + (size_t)i * 16U;
-        secp521r1_shrincs_pack_adrs(adrs, node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_PRF, w1, i, 0U);
-        secp521r1_shrincs_tweak_hash(slot, pk_mid, adrs, sk_seed16, 16);
-        secp521r1_shrincs_wots_c_chain(slot, 0U, 15U, pk_mid, node_h, node_i, i);
+    for (k = 0; k < 4; k++) {
+        secp521r1_shrincs_pack_adrs(blk[k], node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_PRF, w1, 0U, 0U);
+        secp521r1_shrincs_init_blk16(blk[k]);
     }
+
+    for (base = 0; base < SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT; base += 4U) {
+        for (k = 0; k < 4; k++) {
+            blk[k][9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SF_WOTS_C_PRF;
+            secp521r1_write_be32(blk[k] + 10, w1);
+            secp521r1_write_be32(blk[k] + 14, base + (uint32_t)k);
+            secp521r1_write_be32(blk[k] + 18, 0U);
+            memcpy(blk[k] + 22, sk_seed16, 16);
+            memcpy(st[k], pk_mid->s, 32);
+        }
+        secp521r1_sha256_transform_4x(st, blk);
+
+        for (k = 0; k < 4; k++) {
+            blk[k][9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SF_WOTS_C_HASH;
+            secp521r1_write_be32(blk[k] + 10, 0U);
+        }
+        for (j = 0; j < 15U; j++) {
+            for (k = 0; k < 4; k++) {
+                secp521r1_write_be32(blk[k] + 18, j);
+                secp521r1_shrincs_write_st16(blk[k] + 22, st[k]);
+                memcpy(st[k], pk_mid->s, 32);
+            }
+            secp521r1_sha256_transform_4x(st, blk);
+        }
+        for (k = 0; k < 4; k++) {
+            secp521r1_shrincs_write_st16(buf + (size_t)(base + (uint32_t)k) * 16U, st[k]);
+        }
+    }
+
+    secp521r1_memclear_explicit(blk, sizeof(blk));
+    secp521r1_memclear_explicit(st, sizeof(st));
+
     secp521r1_shrincs_pack_adrs(adrs, node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_PK, 0U, 0U, 0U);
     secp521r1_shrincs_tweak_hash(out16, pk_mid, adrs, buf, sizeof(buf));
-    secp521r1_memclear_explicit(buf, sizeof(buf));
 }
 
 static int secp521r1_shrincs_wots_c_sign(
@@ -525,11 +859,15 @@ static int secp521r1_shrincs_wots_c_sign(
     int tree_balanced,
     unsigned int tree_depth
 ) {
+    uint32_t starts[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT];
     uint32_t idxs[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT];
     uint32_t ctr = 0;
     uint32_t w1 = ((uint32_t)(tree_balanced ? 1U : 0U) << 24) | ((uint32_t)tree_depth << 16);
-    unsigned char adrs[22];
-    uint32_t i;
+    unsigned char adrs4[4][22];
+    const unsigned char *seeds4[4];
+    unsigned char out4[4][16];
+    uint32_t base;
+    int k;
 
     if (!secp521r1_shrincs_wots_c_grind(&ctr, idxs, pk_mid, digest32, node_h, node_i)) {
         return 0;
@@ -537,12 +875,26 @@ static int secp521r1_shrincs_wots_c_sign(
 
     sig_out[0] = (unsigned char)(ctr >> 8);
     sig_out[1] = (unsigned char)(ctr & 0xffU);
-    for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT; i++) {
-        unsigned char *slot = sig_out + 2U + (size_t)i * 16U;
-        secp521r1_shrincs_pack_adrs(adrs, node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_PRF, w1, i, 0U);
-        secp521r1_shrincs_tweak_hash(slot, pk_mid, adrs, sk_seed16, 16);
-        secp521r1_shrincs_wots_c_chain(slot, 0U, idxs[i], pk_mid, node_h, node_i, i);
+
+    memset(starts, 0, sizeof(starts));
+    for (k = 0; k < 4; k++) {
+        seeds4[k] = sk_seed16;
     }
+    for (base = 0; base < SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT; base += 4U) {
+        for (k = 0; k < 4; k++) {
+            secp521r1_shrincs_pack_adrs(adrs4[k], node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_PRF, w1, base + (uint32_t)k, 0U);
+        }
+        secp521r1_shrincs_tweak_hash16_4x(out4, pk_mid, adrs4, seeds4, 1);
+        for (k = 0; k < 4; k++) {
+            memcpy(sig_out + 2U + (size_t)(base + (uint32_t)k) * 16U, out4[k], 16);
+        }
+    }
+    secp521r1_memclear_explicit(out4, sizeof(out4));
+
+    secp521r1_shrincs_wots_chains_var(
+        sig_out + 2U, starts, idxs, SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT,
+        pk_mid, node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_HASH, 0U, 1
+    );
     return 1;
 }
 
@@ -555,22 +907,26 @@ static int secp521r1_shrincs_wots_c_pk_from_sig(
     uint64_t node_i
 ) {
     uint32_t idxs[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT];
-    unsigned char buf52[52];
+    uint32_t stops[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT];
+    unsigned char blk[64];
     unsigned char buf[SECP521R1_SPEC_SHRINCS_WOTS_C_CHAINS_SIZE];
     unsigned char adrs[22];
     uint32_t ctr = ((uint32_t)sig[0] << 8) | (uint32_t)sig[1];
     uint32_t i;
 
-    secp521r1_shrincs_h_grind_init_buf(buf52, node_h, node_i, digest32);
-    if (!secp521r1_shrincs_wots_c_try_ctr(idxs, pk_mid, buf52, ctr)) {
+    secp521r1_shrincs_h_grind_init_blk(blk, node_h, node_i, digest32);
+    if (!secp521r1_shrincs_wots_c_try_ctr(idxs, pk_mid, blk, ctr)) {
         return 0;
     }
 
     for (i = 0; i < SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT; i++) {
-        unsigned char *slot = buf + (size_t)i * 16U;
-        memcpy(slot, sig + 2U + (size_t)i * 16U, 16);
-        secp521r1_shrincs_wots_c_chain(slot, idxs[i], 15U, pk_mid, node_h, node_i, i);
+        stops[i] = 15U;
     }
+    memcpy(buf, sig + 2U, sizeof(buf));
+    secp521r1_shrincs_wots_chains_var(
+        buf, idxs, stops, SECP521R1_SPEC_SHRINCS_WOTS_C_CHAIN_COUNT,
+        pk_mid, node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_HASH, 0U, 0
+    );
     secp521r1_shrincs_pack_adrs(adrs, node_h, node_i, SECP521R1_SHRINCS_ADRS_SF_WOTS_C_PK, 0U, 0U, 0U);
     secp521r1_shrincs_tweak_hash(out16, pk_mid, adrs, buf, sizeof(buf));
     return 1;
@@ -594,13 +950,49 @@ static void secp521r1_shrincs_xmss_node(
     uint32_t leaf_base = node_idx << h;
     uint32_t k;
 
-    for (k = 0; k < nleaves; k++) {
+    if (h == 0U) {
+        secp521r1_shrincs_wots_tw_pk_gen(out16, sk_seed16, pk_mid, layer, tree_addr, node_idx);
+        return;
+    }
+    if (h == 1U) {
+        unsigned char left[16], right[16], adrs[22];
+        secp521r1_shrincs_wots_tw_pk_gen(left, sk_seed16, pk_mid, layer, tree_addr, leaf_base);
+        secp521r1_shrincs_wots_tw_pk_gen(right, sk_seed16, pk_mid, layer, tree_addr, leaf_base + 1U);
+        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_XMSS_TREE, 0U, 1U, node_idx);
+        secp521r1_shrincs_tweak_hash2(out16, pk_mid, adrs, left, right);
+        return;
+    }
+
+    for (k = 0; k < nleaves; k += 4U) {
         uint32_t leaf = leaf_base + k;
-        unsigned char cur[16];
-        unsigned int cur_h = 0;
-        secp521r1_shrincs_wots_tw_pk_gen(cur, sk_seed16, pk_mid, layer, tree_addr, leaf);
+        unsigned char leaves[4][16];
+        unsigned char blk2[2][64];
+        uint32_t st2[2][8];
+        unsigned char p0[16], p1[16], cur[16], adrs[22];
+        unsigned int cur_h = 2U;
+
+        secp521r1_shrincs_wots_tw_pk_gen_4x(leaves, sk_seed16, pk_mid, layer, tree_addr, leaf);
+
+        secp521r1_shrincs_pack_adrs(blk2[0], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_XMSS_TREE, 0U, 1U, leaf >> 1);
+        memcpy(blk2[0] + 22, leaves[0], 16);
+        memcpy(blk2[0] + 38, leaves[1], 16);
+        secp521r1_shrincs_init_blk32(blk2[0]);
+        memcpy(st2[0], pk_mid->s, 32);
+
+        secp521r1_shrincs_pack_adrs(blk2[1], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_XMSS_TREE, 0U, 1U, (leaf >> 1) + 1U);
+        memcpy(blk2[1] + 22, leaves[2], 16);
+        memcpy(blk2[1] + 38, leaves[3], 16);
+        secp521r1_shrincs_init_blk32(blk2[1]);
+        memcpy(st2[1], pk_mid->s, 32);
+
+        secp521r1_sha256_transform_2x(st2, blk2);
+        secp521r1_shrincs_write_st16(p0, st2[0]);
+        secp521r1_shrincs_write_st16(p1, st2[1]);
+
+        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_XMSS_TREE, 0U, 2U, leaf >> 2);
+        secp521r1_shrincs_tweak_hash2(cur, pk_mid, adrs, p0, p1);
+
         while (sp > 0 && heights[sp - 1U] == cur_h) {
-            unsigned char adrs[22];
             cur_h++;
             secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_XMSS_TREE, 0U, cur_h, leaf >> cur_h);
             secp521r1_shrincs_tweak_hash2(cur, pk_mid, adrs, stack[sp - 1U], cur);
@@ -611,7 +1003,6 @@ static void secp521r1_shrincs_xmss_node(
         sp++;
     }
     memcpy(out16, stack[0], 16);
-    secp521r1_memclear_explicit(stack, sizeof(stack));
 }
 
 static void secp521r1_shrincs_xmss_sign(
@@ -707,7 +1098,7 @@ static int secp521r1_shrincs_hypertree_verify(
     return secp521r1_memcmp_ct(cur_msg, sl_root16, 16) == 1;
 }
 
-/* FORS (10 trees of height 13, iterative treehash). */
+/* FORS (10 trees of height 13, batched iterative treehash). */
 
 static void secp521r1_shrincs_fors_sk_gen(
     unsigned char out16[16],
@@ -720,7 +1111,7 @@ static void secp521r1_shrincs_fors_sk_gen(
 ) {
     unsigned char adrs[22];
     secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_PRF, kp_idx, 0U, node_idx);
-    secp521r1_shrincs_tweak_hash(out16, pk_mid, adrs, sk_seed16, 16);
+    secp521r1_shrincs_tweak_hash16(out16, pk_mid, adrs, sk_seed16, 1);
 }
 
 static void secp521r1_shrincs_fors_node(
@@ -738,32 +1129,157 @@ static void secp521r1_shrincs_fors_node(
     unsigned int sp = 0;
     uint32_t nleaves = UINT32_C(1) << h;
     uint32_t leaf_base = node_idx << h;
+    unsigned int chunk_h;
+    uint32_t chunk_n;
+    unsigned char nodes[32][16];
+    unsigned char blk_prf[4][64];
+    unsigned char blk_leaf[4][64];
+    unsigned char blk_tree[4][64];
+    uint32_t st[4][8];
     uint32_t k;
+    int m;
 
-    for (k = 0; k < nleaves; k++) {
-        uint32_t leaf = leaf_base + k;
+    if (h == 0U) {
         unsigned char pre[16];
-        unsigned char cur[16];
         unsigned char adrs[22];
-        unsigned int cur_h = 0;
-
-        secp521r1_shrincs_fors_sk_gen(pre, sk_seed16, pk_mid, layer, tree_addr, kp_idx, leaf);
-        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, 0U, leaf);
-        secp521r1_shrincs_tweak_hash(cur, pk_mid, adrs, pre, 16);
+        secp521r1_shrincs_fors_sk_gen(pre, sk_seed16, pk_mid, layer, tree_addr, kp_idx, node_idx);
+        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, 0U, node_idx);
+        secp521r1_shrincs_tweak_hash16(out16, pk_mid, adrs, pre, 1);
         secp521r1_memclear_explicit(pre, sizeof(pre));
+        return;
+    }
 
+    if (h == 1U) {
+        unsigned char blk2[2][64];
+        uint32_t st2[2][8];
+        unsigned char left[16], right[16], adrs[22];
+
+        for (m = 0; m < 2; m++) {
+            secp521r1_shrincs_pack_adrs(blk2[m], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_PRF, kp_idx, 0U, leaf_base + (uint32_t)m);
+            memcpy(blk2[m] + 22, sk_seed16, 16);
+            secp521r1_shrincs_init_blk16(blk2[m]);
+            memcpy(st2[m], pk_mid->s, 32);
+        }
+        secp521r1_sha256_transform_2x(st2, blk2);
+        for (m = 0; m < 2; m++) {
+            blk2[m][9] = (unsigned char)SECP521R1_SHRINCS_ADRS_SL_FORS_TREE;
+            secp521r1_shrincs_write_st16(blk2[m] + 22, st2[m]);
+            memcpy(st2[m], pk_mid->s, 32);
+        }
+        secp521r1_sha256_transform_2x(st2, blk2);
+        secp521r1_shrincs_write_st16(left, st2[0]);
+        secp521r1_shrincs_write_st16(right, st2[1]);
+        secp521r1_memclear_explicit(blk2, sizeof(blk2));
+        secp521r1_memclear_explicit(st2, sizeof(st2));
+
+        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, 1U, node_idx);
+        secp521r1_shrincs_tweak_hash2(out16, pk_mid, adrs, left, right);
+        return;
+    }
+
+    chunk_h = (h >= 5U) ? 5U : h;
+    chunk_n = UINT32_C(1) << chunk_h;
+
+    for (m = 0; m < 4; m++) {
+        secp521r1_shrincs_pack_adrs(blk_prf[m], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_PRF, kp_idx, 0U, 0U);
+        memcpy(blk_prf[m] + 22, sk_seed16, 16);
+        secp521r1_shrincs_init_blk16(blk_prf[m]);
+
+        secp521r1_shrincs_pack_adrs(blk_leaf[m], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, 0U, 0U);
+        secp521r1_shrincs_init_blk16(blk_leaf[m]);
+
+        secp521r1_shrincs_pack_adrs(blk_tree[m], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, 0U, 0U);
+        secp521r1_shrincs_init_blk32(blk_tree[m]);
+    }
+
+    for (k = 0; k < nleaves; k += chunk_n) {
+        uint32_t chunk_leaf = leaf_base + k;
+        uint32_t c, lvl_n, lvl_base;
+        unsigned int lvl_h, cur_h;
+
+        for (c = 0; c < chunk_n; c += 4U) {
+            for (m = 0; m < 4; m++) {
+                uint32_t lf = chunk_leaf + c + (uint32_t)m;
+                secp521r1_write_be32(blk_prf[m] + 18, lf);
+                secp521r1_write_be32(blk_leaf[m] + 18, lf);
+                memcpy(st[m], pk_mid->s, 32);
+            }
+            secp521r1_sha256_transform_4x(st, blk_prf);
+            for (m = 0; m < 4; m++) {
+                secp521r1_shrincs_write_st16(blk_leaf[m] + 22, st[m]);
+                memcpy(st[m], pk_mid->s, 32);
+            }
+            secp521r1_sha256_transform_4x(st, blk_leaf);
+            for (m = 0; m < 4; m++) {
+                secp521r1_shrincs_write_st16(nodes[c + (uint32_t)m], st[m]);
+            }
+        }
+
+        lvl_n = chunk_n;
+        lvl_base = chunk_leaf;
+        for (lvl_h = 1U; lvl_h <= chunk_h; lvl_h++) {
+            uint32_t parents = lvl_n >> 1;
+            lvl_base >>= 1;
+            if (parents >= 4U) {
+                for (c = 0; c < parents; c += 4U) {
+                    for (m = 0; m < 4; m++) {
+                        uint32_t pi = c + (uint32_t)m;
+                        secp521r1_write_be32(blk_tree[m] + 14, lvl_h);
+                        secp521r1_write_be32(blk_tree[m] + 18, lvl_base + pi);
+                        memcpy(blk_tree[m] + 22, nodes[2U * pi], 16);
+                        memcpy(blk_tree[m] + 38, nodes[2U * pi + 1U], 16);
+                        memcpy(st[m], pk_mid->s, 32);
+                    }
+                    secp521r1_sha256_transform_4x(st, blk_tree);
+                    for (m = 0; m < 4; m++) {
+                        secp521r1_shrincs_write_st16(nodes[c + (uint32_t)m], st[m]);
+                    }
+                }
+            } else if (parents == 2U) {
+                for (m = 0; m < 2; m++) {
+                    secp521r1_write_be32(blk_tree[m] + 14, lvl_h);
+                    secp521r1_write_be32(blk_tree[m] + 18, lvl_base + (uint32_t)m);
+                    memcpy(blk_tree[m] + 22, nodes[2U * (uint32_t)m], 16);
+                    memcpy(blk_tree[m] + 38, nodes[2U * (uint32_t)m + 1U], 16);
+                    memcpy(st[m], pk_mid->s, 32);
+                }
+                secp521r1_sha256_transform_2x(st, blk_tree);
+                for (m = 0; m < 2; m++) {
+                    secp521r1_shrincs_write_st16(nodes[m], st[m]);
+                }
+            } else {
+                secp521r1_write_be32(blk_tree[0] + 14, lvl_h);
+                secp521r1_write_be32(blk_tree[0] + 18, lvl_base);
+                memcpy(blk_tree[0] + 22, nodes[0], 16);
+                memcpy(blk_tree[0] + 38, nodes[1], 16);
+                memcpy(st[0], pk_mid->s, 32);
+                secp521r1_sha256_transform(st[0], blk_tree[0]);
+                secp521r1_shrincs_write_st16(nodes[0], st[0]);
+            }
+            lvl_n = parents;
+        }
+
+        cur_h = chunk_h;
         while (sp > 0 && heights[sp - 1U] == cur_h) {
             cur_h++;
-            secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, cur_h, leaf >> cur_h);
-            secp521r1_shrincs_tweak_hash2(cur, pk_mid, adrs, stack[sp - 1U], cur);
+            secp521r1_write_be32(blk_tree[0] + 14, cur_h);
+            secp521r1_write_be32(blk_tree[0] + 18, chunk_leaf >> cur_h);
+            memcpy(blk_tree[0] + 22, stack[sp - 1U], 16);
+            memcpy(blk_tree[0] + 38, nodes[0], 16);
+            memcpy(st[0], pk_mid->s, 32);
+            secp521r1_sha256_transform(st[0], blk_tree[0]);
+            secp521r1_shrincs_write_st16(nodes[0], st[0]);
             sp--;
         }
-        memcpy(stack[sp], cur, 16);
+        memcpy(stack[sp], nodes[0], 16);
         heights[sp] = cur_h;
         sp++;
     }
+
     memcpy(out16, stack[0], 16);
-    secp521r1_memclear_explicit(stack, sizeof(stack));
+    secp521r1_memclear_explicit(blk_prf, sizeof(blk_prf));
+    secp521r1_memclear_explicit(blk_leaf, sizeof(blk_leaf));
+    secp521r1_memclear_explicit(st, sizeof(st));
 }
 
 static void secp521r1_shrincs_fors_sign(
@@ -801,28 +1317,86 @@ static void secp521r1_shrincs_fors_pk_from_sig(
 ) {
     uint32_t idxs[SECP521R1_SPEC_SHRINCS_SPHX_FORS_K];
     unsigned char roots[16U * SECP521R1_SPEC_SHRINCS_SPHX_FORS_K];
+    unsigned char blk[4][64];
+    uint32_t st[4][8];
     unsigned char adrs[22];
-    unsigned int i, j;
+    unsigned int base, j;
+    int m;
 
     secp521r1_shrincs_base2b(idxs, fors_digest, SECP521R1_SHRINCS_FORS_DIGEST_SIZE, SECP521R1_SPEC_SHRINCS_SPHX_FORS_H, SECP521R1_SPEC_SHRINCS_SPHX_FORS_K);
-    for (i = 0; i < SECP521R1_SPEC_SHRINCS_SPHX_FORS_K; i++) {
-        size_t sig_off = (size_t)i * 16U * (SECP521R1_SPEC_SHRINCS_SPHX_FORS_H + 1U);
-        uint32_t ti = (i << SECP521R1_SPEC_SHRINCS_SPHX_FORS_H) + idxs[i];
-        unsigned char node[16];
+    memset(blk, 0, sizeof(blk));
+    for (m = 0; m < 4; m++) {
+        secp521r1_shrincs_pack_adrs(blk[m], layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, 0U, 0U);
+    }
 
-        secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, 0U, ti);
-        secp521r1_shrincs_tweak_hash(node, pk_mid, adrs, sig + sig_off, 16);
+    for (base = 0; base < SECP521R1_SPEC_SHRINCS_SPHX_FORS_K; base += 4U) {
+        unsigned int rem = SECP521R1_SPEC_SHRINCS_SPHX_FORS_K - base;
+        int n = (rem >= 4U) ? 4 : (int)rem;
+        uint32_t ti[4];
+        size_t sig_off[4];
+        unsigned char cur[4][16];
+
+        for (m = 0; m < n; m++) {
+            unsigned int tree_i = base + (unsigned int)m;
+            ti[m] = (tree_i << SECP521R1_SPEC_SHRINCS_SPHX_FORS_H) + idxs[tree_i];
+            sig_off[m] = (size_t)tree_i * 16U * (SECP521R1_SPEC_SHRINCS_SPHX_FORS_H + 1U);
+            secp521r1_write_be32(blk[m] + 14, 0U);
+            secp521r1_write_be32(blk[m] + 18, ti[m]);
+            memcpy(blk[m] + 22, sig + sig_off[m], 16);
+            secp521r1_shrincs_init_blk16(blk[m]);
+            memcpy(st[m], pk_mid->s, 32);
+        }
+        if (n == 4) {
+            secp521r1_sha256_transform_4x(st, blk);
+        } else if (n == 3) {
+            memcpy(blk[3], blk[0], 64);
+            memcpy(st[3], pk_mid->s, 32);
+            secp521r1_sha256_transform_4x(st, blk);
+        } else if (n == 2) {
+            secp521r1_sha256_transform_2x(st, blk);
+        } else {
+            secp521r1_sha256_transform(st[0], blk[0]);
+        }
+        for (m = 0; m < n; m++) {
+            secp521r1_shrincs_write_st16(cur[m], st[m]);
+            secp521r1_shrincs_init_blk32(blk[m]);
+        }
+        if (n == 3) {
+            secp521r1_shrincs_init_blk32(blk[3]);
+        }
 
         for (j = 0; j < SECP521R1_SPEC_SHRINCS_SPHX_FORS_H; j++) {
-            const unsigned char *sib = sig + sig_off + 16U * (size_t)(j + 1U);
-            secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_TREE, kp_idx, j + 1U, ti >> (j + 1U));
-            if (((ti >> j) & UINT32_C(1)) == UINT32_C(1)) {
-                secp521r1_shrincs_tweak_hash2(node, pk_mid, adrs, sib, node);
+            for (m = 0; m < n; m++) {
+                const unsigned char *sib = sig + sig_off[m] + 16U * (size_t)(j + 1U);
+                secp521r1_write_be32(blk[m] + 14, j + 1U);
+                secp521r1_write_be32(blk[m] + 18, ti[m] >> (j + 1U));
+                if (((ti[m] >> j) & UINT32_C(1)) == UINT32_C(1)) {
+                    memcpy(blk[m] + 22, sib, 16);
+                    memcpy(blk[m] + 38, cur[m], 16);
+                } else {
+                    memcpy(blk[m] + 22, cur[m], 16);
+                    memcpy(blk[m] + 38, sib, 16);
+                }
+                memcpy(st[m], pk_mid->s, 32);
+            }
+            if (n == 4) {
+                secp521r1_sha256_transform_4x(st, blk);
+            } else if (n == 3) {
+                memcpy(st[3], pk_mid->s, 32);
+                secp521r1_sha256_transform_4x(st, blk);
+            } else if (n == 2) {
+                secp521r1_sha256_transform_2x(st, blk);
             } else {
-                secp521r1_shrincs_tweak_hash2(node, pk_mid, adrs, node, sib);
+                secp521r1_sha256_transform(st[0], blk[0]);
+            }
+            for (m = 0; m < n; m++) {
+                secp521r1_shrincs_write_st16(cur[m], st[m]);
             }
         }
-        memcpy(roots + (size_t)i * 16U, node, 16);
+
+        for (m = 0; m < n; m++) {
+            memcpy(roots + (size_t)(base + (unsigned int)m) * 16U, cur[m], 16);
+        }
     }
 
     secp521r1_shrincs_pack_adrs(adrs, layer, tree_addr, SECP521R1_SHRINCS_ADRS_SL_FORS_ROOTS, kp_idx, 0U, 0U);

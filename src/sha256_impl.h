@@ -142,6 +142,104 @@ static void secp521r1_sha256_transform_arm_ce(uint32_t *s, const unsigned char *
     vst1q_u32(s, abcd);
     vst1q_u32(s + 4, efgh);
 }
+
+/* 2-way interleaved ARMv8 CE compression: keeps all 16 live NEON registers inside
+ * the 24 caller-saved AAPCS64 vectors (v0..v7, v16..v31) with zero stack spills.
+ * Marked noinline so 4x (2x2) does not merge into a single frame and spill d8..d15. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void secp521r1_sha256_transform_arm_ce_2x(
+    uint32_t *s0,
+    uint32_t *s1,
+    const unsigned char *b0,
+    const unsigned char *b1
+) {
+    uint32x4_t a0 = vld1q_u32(s0);
+    uint32x4_t e0 = vld1q_u32(s0 + 4);
+    uint32x4_t a1 = vld1q_u32(s1);
+    uint32x4_t e1 = vld1q_u32(s1 + 4);
+    uint32x4_t a0_orig = a0;
+    uint32x4_t e0_orig = e0;
+    uint32x4_t a1_orig = a1;
+    uint32x4_t e1_orig = e1;
+    uint32x4_t m0_0, m1_0, m2_0, m3_0;
+    uint32x4_t m0_1, m1_1, m2_1, m3_1;
+
+#if defined(__AARCH64EB__)
+#define SECP521R1_SHA256_ARM_LOAD2(p_) vreinterpretq_u32_u8(vld1q_u8((const uint8_t *)(p_)))
+#else
+#define SECP521R1_SHA256_ARM_LOAD2(p_) vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8((const uint8_t *)(p_))))
+#endif
+
+#define SECP521R1_SHA256_ARM_ROUND2(x0_, x1_, k_off_) do { \
+    uint32x4_t kv_ = vld1q_u32(secp521r1_sha256_k + (k_off_)); \
+    uint32x4_t w0_ = vaddq_u32((x0_), kv_); \
+    uint32x4_t w1_ = vaddq_u32((x1_), kv_); \
+    uint32x4_t t0_ = a0; \
+    uint32x4_t t1_ = a1; \
+    a0 = vsha256hq_u32(a0, e0, w0_); \
+    e0 = vsha256h2q_u32(e0, t0_, w0_); \
+    a1 = vsha256hq_u32(a1, e1, w1_); \
+    e1 = vsha256h2q_u32(e1, t1_, w1_); \
+} while (0)
+
+#define SECP521R1_SHA256_ARM_SCHED2(u0_, v0_, w0_, z0_, u1_, v1_, w1_, z1_) do { \
+    (u0_) = vsha256su1q_u32(vsha256su0q_u32((u0_), (v0_)), (w0_), (z0_)); \
+    (u1_) = vsha256su1q_u32(vsha256su0q_u32((u1_), (v1_)), (w1_), (z1_)); \
+} while (0)
+
+    m0_0 = SECP521R1_SHA256_ARM_LOAD2(b0 + 0);
+    m1_0 = SECP521R1_SHA256_ARM_LOAD2(b0 + 16);
+    m2_0 = SECP521R1_SHA256_ARM_LOAD2(b0 + 32);
+    m3_0 = SECP521R1_SHA256_ARM_LOAD2(b0 + 48);
+
+    m0_1 = SECP521R1_SHA256_ARM_LOAD2(b1 + 0);
+    m1_1 = SECP521R1_SHA256_ARM_LOAD2(b1 + 16);
+    m2_1 = SECP521R1_SHA256_ARM_LOAD2(b1 + 32);
+    m3_1 = SECP521R1_SHA256_ARM_LOAD2(b1 + 48);
+
+    SECP521R1_SHA256_ARM_ROUND2(m0_0, m0_1, 0);
+    SECP521R1_SHA256_ARM_SCHED2(m0_0, m1_0, m2_0, m3_0, m0_1, m1_1, m2_1, m3_1);
+    SECP521R1_SHA256_ARM_ROUND2(m1_0, m1_1, 4);
+    SECP521R1_SHA256_ARM_SCHED2(m1_0, m2_0, m3_0, m0_0, m1_1, m2_1, m3_1, m0_1);
+    SECP521R1_SHA256_ARM_ROUND2(m2_0, m2_1, 8);
+    SECP521R1_SHA256_ARM_SCHED2(m2_0, m3_0, m0_0, m1_0, m2_1, m3_1, m0_1, m1_1);
+    SECP521R1_SHA256_ARM_ROUND2(m3_0, m3_1, 12);
+    SECP521R1_SHA256_ARM_SCHED2(m3_0, m0_0, m1_0, m2_0, m3_1, m0_1, m1_1, m2_1);
+
+    SECP521R1_SHA256_ARM_ROUND2(m0_0, m0_1, 16);
+    SECP521R1_SHA256_ARM_SCHED2(m0_0, m1_0, m2_0, m3_0, m0_1, m1_1, m2_1, m3_1);
+    SECP521R1_SHA256_ARM_ROUND2(m1_0, m1_1, 20);
+    SECP521R1_SHA256_ARM_SCHED2(m1_0, m2_0, m3_0, m0_0, m1_1, m2_1, m3_1, m0_1);
+    SECP521R1_SHA256_ARM_ROUND2(m2_0, m2_1, 24);
+    SECP521R1_SHA256_ARM_SCHED2(m2_0, m3_0, m0_0, m1_0, m2_1, m3_1, m0_1, m1_1);
+    SECP521R1_SHA256_ARM_ROUND2(m3_0, m3_1, 28);
+    SECP521R1_SHA256_ARM_SCHED2(m3_0, m0_0, m1_0, m2_0, m3_1, m0_1, m1_1, m2_1);
+
+    SECP521R1_SHA256_ARM_ROUND2(m0_0, m0_1, 32);
+    SECP521R1_SHA256_ARM_SCHED2(m0_0, m1_0, m2_0, m3_0, m0_1, m1_1, m2_1, m3_1);
+    SECP521R1_SHA256_ARM_ROUND2(m1_0, m1_1, 36);
+    SECP521R1_SHA256_ARM_SCHED2(m1_0, m2_0, m3_0, m0_0, m1_1, m2_1, m3_1, m0_1);
+    SECP521R1_SHA256_ARM_ROUND2(m2_0, m2_1, 40);
+    SECP521R1_SHA256_ARM_SCHED2(m2_0, m3_0, m0_0, m1_0, m2_1, m3_1, m0_1, m1_1);
+    SECP521R1_SHA256_ARM_ROUND2(m3_0, m3_1, 44);
+    SECP521R1_SHA256_ARM_SCHED2(m3_0, m0_0, m1_0, m2_0, m3_1, m0_1, m1_1, m2_1);
+
+    SECP521R1_SHA256_ARM_ROUND2(m0_0, m0_1, 48);
+    SECP521R1_SHA256_ARM_ROUND2(m1_0, m1_1, 52);
+    SECP521R1_SHA256_ARM_ROUND2(m2_0, m2_1, 56);
+    SECP521R1_SHA256_ARM_ROUND2(m3_0, m3_1, 60);
+
+#undef SECP521R1_SHA256_ARM_LOAD2
+#undef SECP521R1_SHA256_ARM_ROUND2
+#undef SECP521R1_SHA256_ARM_SCHED2
+
+    vst1q_u32(s0, vaddq_u32(a0, a0_orig));
+    vst1q_u32(s0 + 4, vaddq_u32(e0, e0_orig));
+    vst1q_u32(s1, vaddq_u32(a1, a1_orig));
+    vst1q_u32(s1 + 4, vaddq_u32(e1, e1_orig));
+}
 #endif
 
 #if defined(SECP521R1_SHA256_X86_SHANI)
@@ -257,6 +355,54 @@ static void secp521r1_sha256_transform(uint32_t *s, const unsigned char *chunk) 
     }
 #else
     secp521r1_sha256_transform_c99(s, chunk);
+#endif
+}
+
+static SECP521R1_INLINE void secp521r1_sha256_transform_2x(uint32_t s[2][8], unsigned char blk[2][64]) {
+#if defined(SECP521R1_SHA256_ARM_CE)
+    secp521r1_sha256_transform_arm_ce_2x(s[0], s[1], blk[0], blk[1]);
+#elif defined(SECP521R1_SHA256_X86_SHANI_STATIC)
+    secp521r1_sha256_transform_x86_shani(s[0], blk[0]);
+    secp521r1_sha256_transform_x86_shani(s[1], blk[1]);
+#elif defined(SECP521R1_SHA256_X86_SHANI_RUNTIME)
+    if (secp521r1_sha256_x86_has_shani()) {
+        secp521r1_sha256_transform_x86_shani(s[0], blk[0]);
+        secp521r1_sha256_transform_x86_shani(s[1], blk[1]);
+    } else {
+        secp521r1_sha256_transform_c99(s[0], blk[0]);
+        secp521r1_sha256_transform_c99(s[1], blk[1]);
+    }
+#else
+    secp521r1_sha256_transform_c99(s[0], blk[0]);
+    secp521r1_sha256_transform_c99(s[1], blk[1]);
+#endif
+}
+
+static SECP521R1_INLINE void secp521r1_sha256_transform_4x(uint32_t s[4][8], unsigned char blk[4][64]) {
+#if defined(SECP521R1_SHA256_ARM_CE)
+    secp521r1_sha256_transform_arm_ce_2x(s[0], s[1], blk[0], blk[1]);
+    secp521r1_sha256_transform_arm_ce_2x(s[2], s[3], blk[2], blk[3]);
+#elif defined(SECP521R1_SHA256_X86_SHANI_STATIC)
+    int k;
+    for (k = 0; k < 4; k++) {
+        secp521r1_sha256_transform_x86_shani(s[k], blk[k]);
+    }
+#elif defined(SECP521R1_SHA256_X86_SHANI_RUNTIME)
+    int k;
+    if (secp521r1_sha256_x86_has_shani()) {
+        for (k = 0; k < 4; k++) {
+            secp521r1_sha256_transform_x86_shani(s[k], blk[k]);
+        }
+    } else {
+        for (k = 0; k < 4; k++) {
+            secp521r1_sha256_transform_c99(s[k], blk[k]);
+        }
+    }
+#else
+    int k;
+    for (k = 0; k < 4; k++) {
+        secp521r1_sha256_transform_c99(s[k], blk[k]);
+    }
 #endif
 }
 

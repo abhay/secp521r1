@@ -2,6 +2,7 @@
 #define SECP521R1_FIELD_IMPL_H
 
 #include "field.h"
+#include "modinv64_impl.h"
 #include "util.h"
 
 #define SECP521R1_FE_MASK58 0x03ffffffffffffffULL
@@ -247,7 +248,57 @@ static void secp521r1_fe_sqr_n(secp521r1_fe *r, const secp521r1_fe *a, int n) {
     }
 }
 
-/* Constant-time inversion: a^(p - 2) = a^(2^521 - 3) mod p.
+#ifdef SECP521R1_MODINV64_AVAILABLE
+/* Exact mirror of Secp521r1.SafeGCD.fe_to_signed62_exact. */
+static void secp521r1_fe_to_signed62(secp521r1_modinv64_signed62 *r, const secp521r1_fe *a) {
+    secp521r1_fe t = *a;
+    secp521r1_fe_normalize(&t);
+    r->v[0] = (int64_t)(t.n[0] | ((t.n[1] & 0xfULL) << 58));
+    r->v[1] = (int64_t)((t.n[1] >> 4)  | ((t.n[2] & 0xffULL) << 54));
+    r->v[2] = (int64_t)((t.n[2] >> 8)  | ((t.n[3] & 0xfffULL) << 50));
+    r->v[3] = (int64_t)((t.n[3] >> 12) | ((t.n[4] & 0xffffULL) << 46));
+    r->v[4] = (int64_t)((t.n[4] >> 16) | ((t.n[5] & 0xfffffULL) << 42));
+    r->v[5] = (int64_t)((t.n[5] >> 20) | ((t.n[6] & 0xffffffULL) << 38));
+    r->v[6] = (int64_t)((t.n[6] >> 24) | ((t.n[7] & 0xfffffffULL) << 34));
+    r->v[7] = (int64_t)((t.n[7] >> 28) | ((t.n[8] & 0xffffffffULL) << 30));
+    r->v[8] = (int64_t)(t.n[8] >> 32);
+    secp521r1_memclear_explicit(&t, sizeof(t));
+}
+
+/* Exact mirror of Secp521r1.SafeGCD.signed62_to_fe_exact. */
+static void secp521r1_fe_from_signed62(secp521r1_fe *r, const secp521r1_modinv64_signed62 *a) {
+    uint64_t v0 = (uint64_t)a->v[0], v1 = (uint64_t)a->v[1], v2 = (uint64_t)a->v[2];
+    uint64_t v3 = (uint64_t)a->v[3], v4 = (uint64_t)a->v[4], v5 = (uint64_t)a->v[5];
+    uint64_t v6 = (uint64_t)a->v[6], v7 = (uint64_t)a->v[7], v8 = (uint64_t)a->v[8];
+    r->n[0] = v0 & SECP521R1_FE_MASK58;
+    r->n[1] = ((v0 >> 58) | (v1 << 4))  & SECP521R1_FE_MASK58;
+    r->n[2] = ((v1 >> 54) | (v2 << 8))  & SECP521R1_FE_MASK58;
+    r->n[3] = ((v2 >> 50) | (v3 << 12)) & SECP521R1_FE_MASK58;
+    r->n[4] = ((v3 >> 46) | (v4 << 16)) & SECP521R1_FE_MASK58;
+    r->n[5] = ((v4 >> 42) | (v5 << 20)) & SECP521R1_FE_MASK58;
+    r->n[6] = ((v5 >> 38) | (v6 << 24)) & SECP521R1_FE_MASK58;
+    r->n[7] = ((v6 >> 34) | (v7 << 28)) & SECP521R1_FE_MASK58;
+    r->n[8] = (v7 >> 30)  | (v8 << 32);
+}
+
+/* Constant-time inversion mod P = 2^521 - 1 via Bernstein-Yang safegcd (modinv64). */
+static void secp521r1_fe_inv(secp521r1_fe *r, const secp521r1_fe *a) {
+    secp521r1_modinv64_signed62 s;
+    secp521r1_fe_to_signed62(&s, a);
+    secp521r1_modinv64(&s, &secp521r1_const_modinfo_fe);
+    secp521r1_fe_from_signed62(r, &s);
+    secp521r1_memclear_explicit(&s, sizeof(s));
+}
+
+/* Variable-time inversion mod P = 2^521 - 1 via Bernstein-Yang safegcd (modinv64_var). */
+static void secp521r1_fe_inv_var(secp521r1_fe *r, const secp521r1_fe *a) {
+    secp521r1_modinv64_signed62 s;
+    secp521r1_fe_to_signed62(&s, a);
+    secp521r1_modinv64_var(&s, &secp521r1_const_modinfo_fe);
+    secp521r1_fe_from_signed62(r, &s);
+}
+#else
+/* Constant-time inversion fallback: a^(p - 2) = a^(2^521 - 3) mod p.
  * Binary of 2^521 - 3 is 519 ones followed by "01" (520 squarings + 12 multiplications). */
 static void secp521r1_fe_inv(secp521r1_fe *r, const secp521r1_fe *a) {
     secp521r1_fe x2, x3, x6, x7, x8, x16, x32, x64, x128, x256, x512, x519, t;
@@ -267,6 +318,11 @@ static void secp521r1_fe_inv(secp521r1_fe *r, const secp521r1_fe *a) {
     secp521r1_fe_sqr_n(&t, &x519, 2); secp521r1_fe_mul(r, &t, a);
     secp521r1_fe_normalize(r);
 }
+
+static void secp521r1_fe_inv_var(secp521r1_fe *r, const secp521r1_fe *a) {
+    secp521r1_fe_inv(r, a);
+}
+#endif
 
 /* Since p = 2^521 - 1 == 3 (mod 4), sqrt(a) = a^((p+1)/4) = a^(2^519) mod p (519 squarings).
  * Returns 1 if a is a quadratic residue (including 0), 0 otherwise. */
