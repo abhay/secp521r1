@@ -1,19 +1,19 @@
 # secp521r1
 
-Lean 4 formal specification and executable reference model for NIST P-521 (`secp521r1`) paired with SHA-512 (~260-bit classical security).
+Lean 4 formal specification, executable reference oracle, and verified constant-time C99 library (`libsecp521r1`) for NIST P-521 (`secp521r1`) paired with SHA-512 (~260-bit classical security) and SHA-256 SHRINCS post-quantum signatures.
 
 This repo lays the verified cryptographic ground for the proposed Bitcoin Cryptography Upgrade: a Merkle tree of Tapscript-like scripts (P2MR), SHRINCS post-quantum signatures as the permanent floor, P-521 ECC leaves (plus hybrid SHRINCS+P-521 leaves and BIP-32/xpub derivation) to ease adoption, and a Tripwire that disables P-521-only leaves without confiscating funds.
 
-Everything here starts as a machine-checked Lean 4 proof before we emit or verify C99 code against it.
+Everything here starts as a machine-checked Lean 4 proof. Verified curve, scalar, comb, SWU, Tripwire, and SHRINCS constants are emitted directly from Lean into C99, and every C99 module is differentially fuzzed against the Lean oracle.
 
 ## Parameters
 
 - Curve: NIST P-521 (`secp521r1`, SEC 2 v2 / FIPS 186-4), $p = 2^{521} - 1$ ($p \equiv 3 \pmod 4$), $y^2 = x^3 - 3x + b \pmod p$, prime order $n$ (`0x01ff...91386409`), cofactor $h = 1$.
-- Hash: FIPS 180-4 SHA-512 (64-byte digest, 128-byte block). Tagged hashes follow `SHA512(SHA512(tag) || SHA512(tag) || msg)` so the double tag digest fills 1 block cleanly.
-- Nonces: RFC 6979 HMAC-SHA-512 for ECDSA, and 128-byte counter-expanded tagged SHA-512 mod $n$ for Schnorr and MuSig2 (keeps statistical bias under $2^{-503}$).
-- Sizes: 66 bytes for field elements, scalars, and x-only pubkeys (top 7 bits 0); 67 bytes compressed pubkey (`0x02`/`0x03`); 133 bytes uncompressed (`0x04`); 132 bytes compact ECDSA/Schnorr signatures; up to 139 bytes strict ASN.1 DER; 132 bytes ElligatorSwift ($u \parallel t$ decoded via RFC 9380 Simplified SWU with $Z = -4$ as $\text{SWU}(u) + \text{SWU}(t)$).
+- Hash: FIPS 180-4 SHA-512 (64-byte digest, 128-byte block) for P-521 protocols, plus FIPS 180-4 SHA-256 for SHRINCS. Tagged hashes follow `SHA512(SHA512(tag) || SHA512(tag) || msg)` so the double tag digest fills 1 block cleanly.
+- Nonces: RFC 6979 HMAC-SHA-512 for ECDSA, and 128-byte counter-expanded tagged SHA-512 mod $n$ for Schnorr, MuSig2, and BIP-32 tweaks (keeps statistical bias under $2^{-503}$).
+- Sizes: 66 bytes for field elements, scalars, and x-only pubkeys (top 7 bits 0); 67 bytes compressed pubkey (`0x02`/`0x03`); 133 bytes uncompressed (`0x04`); 132 bytes compact ECDSA/Schnorr signatures; up to 139 bytes strict ASN.1 DER; 132 bytes ElligatorSwift ($u \parallel t$ decoded via RFC 9380 Simplified SWU with $Z = -4$ as $\text{SWU}(u) + \text{SWU}(t)$); 48-byte SHRINCS pubkeys with 548 to 4,619-byte stateful signatures and 5,777-byte stateless fallback signatures.
 
-## What's Proven Today
+## What's Proven in Lean 4
 
 The Lean 4 package in `proofs/` depends only on standard Lean 4 core. It compiles with **0 `sorry`, 0 custom axioms, and 0 `native_decide`**.
 
@@ -30,35 +30,50 @@ The Lean 4 package in `proofs/` depends only on standard Lean 4 core. It compile
 - `proofs/Secp521r1Proofs/P2MR.lean`: BIP-360-analog Pay-to-Merkle-Root script trees, keyless control blocks, and the P-521 quantum Tripwire state machine. Proves 32-byte tagged-hash branch commutativity, Merkle proof completeness, control-block roundtrips, NUMS `P_TRIPWIRE` curve membership via SWU, monotone ECC-leaf disabling after trigger + delay, and unconditional PQC-leaf spendability (`p2mr_no_confiscation`).
 - `proofs/Secp521r1Proofs/SHRINCS.lean`: SHA-256 SHRINCS post-quantum signatures matching the draft `SHRINCS/shrincs-bip` specification (48-byte public keys, stateful FXMSS + WOTS+C `w = 16` from 548 to 4,619 bytes, stateless FIPS 205 SLH-DSA fallback `h = 45, d = 5, k = 10, a = 13, w = 16` at 5,777 bytes) plus concatenated hybrid SHRINCS + P-521 PQC leaf verification. Proves parameter/length disjointness, `base2b` bounds, universal WOTS-TW and WOTS+C sign-then-verify completeness, WOTS+C constant-sum enforcement (240), FXMSS leaf-selection injectivity, stateful leaf non-reuse with irreversible stateless fallback, and hybrid leaf Tripwire immunity.
 - `proofs/Secp521r1Proofs/Protocols.lean`: algebraic completeness over $\mathbb{Z}_n$ for ECDSA sign/verify, ECDSA key recovery, strict DER length bounds, ECDH commutativity, x-only tweaking, Schnorr sign/verify, MuSig2 plain and x-only tweak chains plus partial sign/verify and Schnorr aggregation equivalence, and Silent Payments shared-secret symmetry and labeled scanning.
-- `proofs/Main.lean`: executable stdin/stdout reference oracle (`secp521r1_spec`) for differential testing against future implementations.
+- `proofs/Main.lean` and `proofs/EmitC.lean`: executable stdin/stdout reference oracle (`secp521r1_spec`) and verified C99 constants emitter (`emit_c` → `src/spec_generated.h`).
+
+## C99 Library (`libsecp521r1`)
+
+Zero-dependency strict ISO C99 library built with `-Wall -Wextra -Wpedantic -Wshadow -Wcast-qual -Wstrict-prototypes -Wmissing-prototypes -Werror`. All curve, scalar, comb, SWU, Tripwire, and SHRINCS constants are emitted directly from Lean into `src/spec_generated.h`.
+
+Modules in `include/` and `src/`:
+
+- **Core P-521 & ECDSA** (`secp521r1.h`): 9x58-bit field arithmetic, 9x64-bit scalar arithmetic, complete RCB projective formulas, blinded constant-time 4-tooth comb `ecmult_gen`, RFC 6979 HMAC-SHA-512 signing, low-$s$ canonicalization, strict ASN.1 DER codec, and tagged SHA-512.
+- **P-521 protocol modules**: ECDH (`secp521r1_ecdh.h`), ECDSA recovery (`secp521r1_recovery.h`), x-only keys & keypairs (`secp521r1_extrakeys.h`), Schnorr (`secp521r1_schnorrsig.h`), MuSig2 (`secp521r1_musig.h`), Silent Payments (`secp521r1_silentpayments.h`), and ElligatorSwift (`secp521r1_ellswift.h`).
+- **Bitcoin Cryptography Upgrade modules**: BIP-32 over P-521 (`secp521r1_bip32.h`), P2MR script trees & quantum Tripwire (`secp521r1_p2mr.h`), and SHRINCS + concatenated hybrid SHRINCS/P-521 PQC leaf verification (`secp521r1_shrincs.h`).
 
 ## Build & Verify
 
-Install the Lean 4 version pinned in `proofs/lean-toolchain` (`leanprover/lean4:v4.36.0`), then build:
+Build the Lean 4 proofs, reference oracle, and C99 constants emitter (requires the Lean 4 version in `proofs/lean-toolchain`, `v4.36.0`):
 
 ```sh
 cd proofs
 lake build
 ```
 
-Check that no placeholders or extra axioms slipped in:
+Verify zero placeholders or custom axioms slipped into the proofs:
 
 ```sh
-grep -rnE '\b(sorry|admit|axiom|native_decide)\b' proofs/Secp521r1Proofs proofs/Main.lean
+grep -rnE '\b(sorry|admit|axiom|native_decide)\b' proofs/Secp521r1Proofs proofs/Main.lean proofs/EmitC.lean
 ```
 
-Run a quick check against the compiled oracle (`proofs/.lake/build/bin/secp521r1_spec`, lowercase 132-hex-char big-endian inputs):
+Build the C99 library, tests, benchmarks, and constant-time timing harness, then run CTest and check codegen sync:
 
 ```sh
-printf 'pubkey 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001\n' \
-  | proofs/.lake/build/bin/secp521r1_spec
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+python3 scripts/check_generated.py
 ```
 
-Supported oracle commands: `pubkey`, `ecdh`, `tweak_add`, `tweak_mul`, `rcb_add`, `rcb_add_mixed`, `xonly_tweak_add`, `ecdsa_sign`, `ecdsa_verify`, `ecdsa_recover`, `schnorr_verify`, `ellswift_decode`, `fe_mul`, `scalar_reduce1042`, `sha512`, `tagged_sha512`, `hmac_sha512`, `rfc6979_k`, `der_encode`, `der_decode`, `bip32_master`, `bip32_ckd_priv`, `bip32_ckd_pub`, `p2mr_leaf_hash`, `p2mr_branch_hash`, `sha256`, `hmac_sha256`, `shrincs_sf_root`, `shrincs_keygen`, `shrincs_sign`, `shrincs_verify`, and `hybrid_pqc_verify`.
+Run the Lean 4 differential fuzzer, OpenSSL/RFC 6979/Python cross-verification, benchmarks, and Welch's t-test constant-time checks:
 
-## What's Next
-
-- **Build and verify C99 against the spec**: generate or verify constant-time C99 field, scalar, P-521 group, BIP-32, P2MR/Tripwire, and SHRINCS kernels directly from the Lean 4 specs, with differential fuzzing against `secp521r1_spec`, OpenSSL/RFC 6979/SHRINCS cross-checks, benchmarks, and `dudect`/valgrind-ct timing checks.
+```sh
+python3 scripts/diff_fuzz.py
+python3 scripts/cross_verify.py
+./build/secp521r1_bench
+./build/secp521r1_ct_test
+```
 
 ## Status & License
 

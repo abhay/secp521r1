@@ -1,6 +1,6 @@
 name = "secp521r1_proofs"
 version = "0.1.0"
-defaultTargets = ["Secp521r1Proofs", "secp521r1_spec"]
+defaultTargets = ["Secp521r1Proofs", "secp521r1_spec", "emit_c"]
 
 [[lean_lib]]
 name = "Secp521r1Proofs"
@@ -9,3 +9,7 @@ roots = ["Secp521r1Proofs"]
 [[lean_exe]]
 name = "secp521r1_spec"
 root = "Main"
+
+[[lean_exe]]
+name = "emit_c"
+root = "EmitC"
