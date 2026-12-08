@@ -66,11 +66,9 @@ static int secp521r1_eckey_pubkey_tweak_add(secp521r1_ge *key, const secp521r1_s
 }
 
 static int secp521r1_eckey_privkey_tweak_mul(secp521r1_scalar *key, const secp521r1_scalar *tweak) {
-    if (secp521r1_scalar_is_zero(tweak)) {
-        return 0;
-    }
+    int ret = !secp521r1_scalar_is_zero(tweak);
     secp521r1_scalar_mul(key, key, tweak);
-    return !secp521r1_scalar_is_zero(key);
+    return ret & (!secp521r1_scalar_is_zero(key));
 }
 
 static int secp521r1_eckey_pubkey_tweak_mul(secp521r1_ge *key, const secp521r1_scalar *tweak) {

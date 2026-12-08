@@ -51,10 +51,15 @@ static const secp521r1_context secp521r1_context_static_ = {
       { SECP521R1_FE_CONST(0,0,0,0,0,0,0,0,0),
         SECP521R1_FE_CONST(0,0,0,0,0,0,0,0,1),
         SECP521R1_FE_CONST(0,0,0,0,0,0,0,0,0) },
+      0,
       1 },
     { secp521r1_default_illegal_callback_fn, NULL },
     { secp521r1_default_error_callback_fn, NULL },
+#ifdef VALGRIND
+    1
+#else
     0
+#endif
 };
 
 const secp521r1_context *const secp521r1_context_static = &secp521r1_context_static_;
@@ -75,7 +80,11 @@ secp521r1_context *secp521r1_context_create(unsigned int flags) {
 
     ret->illegal_callback = default_illegal_callback;
     ret->error_callback = default_error_callback;
+#ifdef VALGRIND
+    ret->declassify = 1;
+#else
     ret->declassify = 0;
+#endif
     secp521r1_ecmult_gen_context_init(&ret->ecmult_gen_ctx);
     secp521r1_ecmult_gen_context_build(&ret->ecmult_gen_ctx);
     return ret;
@@ -380,13 +389,20 @@ static int secp521r1_ecdsa_sign_inner(const secp521r1_context *ctx, secp521r1_sc
 
     for (;;) {
         int overflow = 0;
+        int non_ok;
         ret = !!noncefp(nonce66, msg64, seckey66, NULL, (void *)(uintptr_t)noncedata, count);
+        SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
         if (!ret) {
             break;
         }
         secp521r1_scalar_set_b66(&non, nonce66, &overflow);
-        if (!overflow && !secp521r1_scalar_is_zero(&non)) {
-            if (secp521r1_ecdsa_sig_sign(&ctx->ecmult_gen_ctx, r, s, &sec, &msg, &non, recid)) {
+        non_ok = (!overflow) & (!secp521r1_scalar_is_zero(&non));
+        /* Rejection sampling probability is ~2^-521; declassifying non_ok leaks nothing. */
+        SECP521R1_DECLASSIFY(ctx, &non_ok, sizeof(non_ok));
+        if (non_ok) {
+            int sig_ok = secp521r1_ecdsa_sig_sign(&ctx->ecmult_gen_ctx, r, s, &sec, &msg, &non, recid);
+            SECP521R1_DECLASSIFY(ctx, &sig_ok, sizeof(sig_ok));
+            if (sig_ok) {
                 break;
             }
         }
@@ -399,6 +415,7 @@ static int secp521r1_ecdsa_sign_inner(const secp521r1_context *ctx, secp521r1_sc
     secp521r1_scalar_clear(&sec);
 
     ret &= is_sec_valid;
+    SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
     if (!ret) {
         secp521r1_scalar_set_int(r, 0);
         secp521r1_scalar_set_int(s, 0);
@@ -457,7 +474,9 @@ int secp521r1_ec_pubkey_create(const secp521r1_context *ctx, secp521r1_pubkey *p
     ARG_CHECK(seckey66 != NULL);
 
     ret = secp521r1_ec_pubkey_create_helper(&ctx->ecmult_gen_ctx, &seckey, &p, seckey66);
+    SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
     if (ret) {
+        SECP521R1_DECLASSIFY(ctx, &p, sizeof(p));
         secp521r1_pubkey_save(pubkey, &p);
     }
     secp521r1_scalar_clear(&seckey);
@@ -506,19 +525,17 @@ static int secp521r1_ec_seckey_tweak_add_helper(secp521r1_scalar *sec, const uns
 }
 
 int secp521r1_ec_seckey_tweak_add(const secp521r1_context *ctx, unsigned char *seckey66, const unsigned char *tweak66) {
-    secp521r1_scalar sec;
+    secp521r1_scalar sec, zero;
     int ret = 0;
     VERIFY_CHECK(ctx != NULL);
     ARG_CHECK(seckey66 != NULL);
     ARG_CHECK(tweak66 != NULL);
 
+    secp521r1_scalar_set_int(&zero, 0);
     ret = secp521r1_scalar_set_b66_seckey(&sec, seckey66);
     ret &= secp521r1_ec_seckey_tweak_add_helper(&sec, tweak66);
-    if (ret) {
-        secp521r1_scalar_get_b66(seckey66, &sec);
-    } else {
-        secp521r1_memclear_explicit(seckey66, 66);
-    }
+    secp521r1_scalar_cmov(&sec, &zero, !ret);
+    secp521r1_scalar_get_b66(seckey66, &sec);
     secp521r1_scalar_clear(&sec);
     return ret;
 }
@@ -547,21 +564,19 @@ int secp521r1_ec_pubkey_tweak_add(const secp521r1_context *ctx, secp521r1_pubkey
 }
 
 int secp521r1_ec_seckey_tweak_mul(const secp521r1_context *ctx, unsigned char *seckey66, const unsigned char *tweak66) {
-    secp521r1_scalar factor, sec;
+    secp521r1_scalar factor, sec, zero;
     int ret = 0;
     int overflow = 0;
     VERIFY_CHECK(ctx != NULL);
     ARG_CHECK(seckey66 != NULL);
     ARG_CHECK(tweak66 != NULL);
 
+    secp521r1_scalar_set_int(&zero, 0);
     secp521r1_scalar_set_b66(&factor, tweak66, &overflow);
     ret = secp521r1_scalar_set_b66_seckey(&sec, seckey66);
     ret &= (!overflow) & secp521r1_eckey_privkey_tweak_mul(&sec, &factor);
-    if (ret) {
-        secp521r1_scalar_get_b66(seckey66, &sec);
-    } else {
-        secp521r1_memclear_explicit(seckey66, 66);
-    }
+    secp521r1_scalar_cmov(&sec, &zero, !ret);
+    secp521r1_scalar_get_b66(seckey66, &sec);
     secp521r1_scalar_clear(&sec);
     secp521r1_scalar_clear(&factor);
     return ret;

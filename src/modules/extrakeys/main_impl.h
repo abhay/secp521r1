@@ -12,12 +12,12 @@ static SECP521R1_INLINE void secp521r1_xonly_pubkey_save(secp521r1_xonly_pubkey 
 }
 
 static int secp521r1_extrakeys_ge_even_y(secp521r1_ge *r) {
-    int y_parity = 0;
+    secp521r1_ge neg;
+    int y_parity;
     VERIFY_CHECK(!secp521r1_ge_is_infinity(r));
-    if (secp521r1_fe_is_odd(&r->y)) {
-        y_parity = 1;
-        secp521r1_ge_neg(r, r);
-    }
+    y_parity = secp521r1_fe_is_odd(&r->y);
+    secp521r1_ge_neg(&neg, r);
+    secp521r1_ge_cmov(r, &neg, y_parity);
     return y_parity;
 }
 
@@ -145,6 +145,7 @@ static int secp521r1_keypair_load(const secp521r1_context *ctx, secp521r1_scalar
     if (sk != NULL) {
         ret &= secp521r1_scalar_set_b66_seckey(sk, keypair->data);
     }
+    SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
     if (!ret) {
         if (sk != NULL) secp521r1_scalar_clear(sk);
         secp521r1_ge_clear(pk);
@@ -163,7 +164,9 @@ int secp521r1_keypair_create(const secp521r1_context *ctx, secp521r1_keypair *ke
     ARG_CHECK(seckey66 != NULL);
 
     ret = secp521r1_ec_pubkey_create_helper(&ctx->ecmult_gen_ctx, &sk, &pk, seckey66);
+    SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
     if (ret) {
+        SECP521R1_DECLASSIFY(ctx, &pk, sizeof(pk));
         secp521r1_keypair_save(keypair, &sk, &pk);
     }
     secp521r1_scalar_clear(&sk);

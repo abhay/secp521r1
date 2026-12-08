@@ -249,6 +249,9 @@ static int secp521r1_ecdsa_sig_sign(const secp521r1_ecmult_gen_context *ctx, sec
     secp521r1_fe_get_b66(b, &r.x);
     secp521r1_scalar_set_b66(sigr, b, &overflow);
 
+    /* sigr (R.x mod n) and recid are public signature outputs. */
+    SECP521R1_VALGRIND_DECLASSIFY(sigr, sizeof(*sigr));
+    SECP521R1_VALGRIND_DECLASSIFY(&overflow, sizeof(overflow));
     if (secp521r1_scalar_is_zero(sigr)) {
         secp521r1_gep_clear(&rp);
         secp521r1_ge_clear(&r);
@@ -257,6 +260,7 @@ static int secp521r1_ecdsa_sig_sign(const secp521r1_ecmult_gen_context *ctx, sec
 
     if (recid != NULL) {
         *recid = (overflow ? 2 : 0) | (secp521r1_fe_is_odd(&r.y) ? 1 : 0);
+        SECP521R1_VALGRIND_DECLASSIFY(recid, sizeof(*recid));
     }
 
     secp521r1_scalar_mul(&n, sigr, seckey);
@@ -267,6 +271,8 @@ static int secp521r1_ecdsa_sig_sign(const secp521r1_ecmult_gen_context *ctx, sec
     secp521r1_gep_clear(&rp);
     secp521r1_ge_clear(&r);
 
+    /* sigs is a public signature output. */
+    SECP521R1_VALGRIND_DECLASSIFY(sigs, sizeof(*sigs));
     if (secp521r1_scalar_is_zero(sigs)) {
         return 0;
     }

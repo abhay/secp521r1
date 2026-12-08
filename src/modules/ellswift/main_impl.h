@@ -219,6 +219,8 @@ static int secp521r1_ellswift_encode_ge(unsigned char ell132[132], const secp521
         int n_sols, slot;
 
         secp521r1_rfc6979_hmac_sha512_generate(&rng, buf, sizeof(buf));
+        /* PRF output buf samples a public encoding (u, t) independent of seckey (matching libsecp256k1). */
+        SECP521R1_VALGRIND_DECLASSIFY(buf, sizeof(buf));
         secp521r1_fe_set_b66_mod(&u, buf);
         slot = (int)(buf[66] & 3U);
 
@@ -277,8 +279,14 @@ int secp521r1_ellswift_create(const secp521r1_context *ctx, unsigned char *ell13
     memset(ell132, 0, 132);
     ARG_CHECK(seckey66 != NULL);
 
-    if (!secp521r1_ec_pubkey_create_helper(&ctx->ecmult_gen_ctx, &sk, &pk, seckey66)) {
-        return 0;
+    {
+        int ret = secp521r1_ec_pubkey_create_helper(&ctx->ecmult_gen_ctx, &sk, &pk, seckey66);
+        SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
+        if (!ret) {
+            return 0;
+        }
+        /* pk is the public key being encoded into the public ElligatorSwift output. */
+        SECP521R1_DECLASSIFY(ctx, &pk, sizeof(pk));
     }
 
     memcpy(seed, seckey66, 66);

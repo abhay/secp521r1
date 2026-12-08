@@ -28,6 +28,19 @@
 #define SECP521R1_EXPECT(x, c) (x)
 #endif
 
+#ifdef VALGRIND
+#include <valgrind/memcheck.h>
+#define SECP521R1_VALGRIND_DECLASSIFY(p, len) ((void)(SECP521R1_GNUC_EXT VALGRIND_MAKE_MEM_DEFINED((p), (len))))
+#define SECP521R1_DECLASSIFY(ctx, p, len) do { \
+    if ((ctx)->declassify) { \
+        SECP521R1_VALGRIND_DECLASSIFY((p), (len)); \
+    } \
+} while (0)
+#else
+#define SECP521R1_VALGRIND_DECLASSIFY(p, len) ((void)(p), (void)(len))
+#define SECP521R1_DECLASSIFY(ctx, p, len) ((void)(ctx), (void)(p), (void)(len))
+#endif
+
 typedef struct {
     void (*fn)(const char *text, void *data);
     const void *data;

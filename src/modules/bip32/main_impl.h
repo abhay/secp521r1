@@ -83,6 +83,7 @@ int secp521r1_bip32_master(
     ARG_CHECK(seed != NULL || seed_len == 0);
 
     ok = secp521r1_bip32_derive_tweak_and_chain(&key, chain_code, master_key, sizeof(master_key), seed, seed_len);
+    SECP521R1_DECLASSIFY(ctx, &ok, sizeof(ok));
     if (!ok) {
         secp521r1_memclear_explicit(out, sizeof(*out));
         secp521r1_scalar_clear(&key);
@@ -115,6 +116,8 @@ int secp521r1_bip32_neuter(
     ARG_CHECK(xprv != NULL);
 
     ok = secp521r1_ec_pubkey_create_helper(&ctx->ecmult_gen_ctx, &sk, &pk, xprv->key);
+    SECP521R1_DECLASSIFY(ctx, &ok, sizeof(ok));
+    SECP521R1_DECLASSIFY(ctx, &pk, sizeof(pk));
     if (!ok || secp521r1_ge_is_infinity(&pk)) {
         memset(out, 0, sizeof(*out));
         secp521r1_scalar_clear(&sk);
@@ -163,8 +166,13 @@ int secp521r1_bip32_ckd_priv(
     }
     next_depth = (uint8_t)(parent->depth + 1U);
 
-    if (!secp521r1_ec_pubkey_create_helper(&ctx->ecmult_gen_ctx, &parent_sk, &parent_pk, parent->key)) {
-        goto cleanup;
+    {
+        int key_ok = secp521r1_ec_pubkey_create_helper(&ctx->ecmult_gen_ctx, &parent_sk, &parent_pk, parent->key);
+        SECP521R1_DECLASSIFY(ctx, &key_ok, sizeof(key_ok));
+        if (!key_ok) {
+            goto cleanup;
+        }
+        SECP521R1_DECLASSIFY(ctx, &parent_pk, sizeof(parent_pk));
     }
     if (!secp521r1_eckey_pubkey_serialize(&parent_pk, pk67, &pk67_len, 1) || pk67_len != 67) {
         goto cleanup;
@@ -178,13 +186,21 @@ int secp521r1_bip32_ckd_priv(
     }
     secp521r1_write_be32(data + 67, index);
 
-    if (!secp521r1_bip32_derive_tweak_and_chain(&il, ir, parent->chain_code, 64, data, sizeof(data))) {
-        goto cleanup;
+    {
+        int il_ok = secp521r1_bip32_derive_tweak_and_chain(&il, ir, parent->chain_code, 64, data, sizeof(data));
+        SECP521R1_DECLASSIFY(ctx, &il_ok, sizeof(il_ok));
+        if (!il_ok) {
+            goto cleanup;
+        }
     }
 
     secp521r1_scalar_add(&child_sk, &parent_sk, &il);
-    if (secp521r1_scalar_is_zero(&child_sk)) {
-        goto cleanup;
+    {
+        int child_zero = secp521r1_scalar_is_zero(&child_sk);
+        SECP521R1_DECLASSIFY(ctx, &child_zero, sizeof(child_zero));
+        if (child_zero) {
+            goto cleanup;
+        }
     }
 
     secp521r1_bip32_fingerprint(fp, pk67);

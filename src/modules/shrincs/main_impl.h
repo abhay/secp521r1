@@ -678,6 +678,8 @@ static void secp521r1_shrincs_hypertree_sign(
         secp521r1_shrincs_xmss_sign(layer_sig, cur_msg, sk_seed16, leaf_idx, pk_mid, j, tree_idx);
         if (j + 1U < SECP521R1_SPEC_SHRINCS_SPHX_LAYERS) {
             secp521r1_shrincs_xmss_pk_from_sig(cur_msg, leaf_idx, layer_sig, cur_msg, pk_mid, j, tree_idx);
+            /* cur_msg is the public XMSS layer root reconstructed from layer_sig by verifiers. */
+            SECP521R1_VALGRIND_DECLASSIFY(cur_msg, sizeof(cur_msg));
             leaf_idx = (uint32_t)(tree_idx & ((UINT64_C(1) << SECP521R1_SPEC_SHRINCS_SPHX_XMSS_H) - UINT64_C(1)));
             tree_idx >>= SECP521R1_SPEC_SHRINCS_SPHX_XMSS_H;
         }
@@ -1208,6 +1210,8 @@ int secp521r1_shrincs_sign(
         }
 
         secp521r1_shrincs_prf_msg_sf(r16, sk_prf, pk_seed, sl_root, leaf_h, leaf_idx, ctx, ctx_len, msg, msg_len);
+        /* r16 is published verbatim in sig_out[1..16] (public signature randomizer). */
+        SECP521R1_VALGRIND_DECLASSIFY(r16, sizeof(r16));
         secp521r1_shrincs_h_msg_sf(digest32, r16, pk_seed, sf_root, sl_root, leaf_h, leaf_idx, ctx, ctx_len, msg, msg_len);
 
         sig_out[0] = (unsigned char)leaf_h;
@@ -1247,12 +1251,16 @@ int secp521r1_shrincs_sign(
 
         sig_out[0] = (unsigned char)SECP521R1_SPEC_SHRINCS_FXMSS_HEIGHT;
         secp521r1_shrincs_prf_msg_sl(sig_out + 1, sk_prf, rand16, sf_root, ctx, ctx_len, msg, msg_len);
+        /* sig_out[1..16] is the public signature randomizer R. */
+        SECP521R1_VALGRIND_DECLASSIFY(sig_out + 1, 16);
         secp521r1_shrincs_slh_digest_message(
             fors_digest, &tree_idx, &sl_leaf_idx,
             sig_out + 1, pk_seed, sl_root, sf_root, ctx, ctx_len, msg, msg_len
         );
         secp521r1_shrincs_fors_sign(sig_out + 17, fors_digest, sk_seed, &pk_mid, 0U, tree_idx, sl_leaf_idx);
+        /* fors_pk is derived directly from the public FORS signature and verified by any verifier. */
         secp521r1_shrincs_fors_pk_from_sig(fors_pk, sig_out + 17, fors_digest, &pk_mid, 0U, tree_idx, sl_leaf_idx);
+        SECP521R1_VALGRIND_DECLASSIFY(fors_pk, sizeof(fors_pk));
         secp521r1_shrincs_hypertree_sign(
             sig_out + 17U + SECP521R1_SHRINCS_FORS_SIG_SIZE,
             fors_pk, sk_seed, &pk_mid, tree_idx, sl_leaf_idx

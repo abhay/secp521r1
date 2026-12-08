@@ -19,6 +19,7 @@ option(SECP521R1_ENABLE_HW_SHA "Enable hardware SHA-256/SHA-512 acceleration whe
 option(SECP521R1_BUILD_SHARED "Build shared library in addition to static library" ON)
 option(SECP521R1_BUILD_TESTS "Build test suite" ON)
 option(SECP521R1_BUILD_BENCH "Build benchmark and constant-time timing executables" ON)
+option(SECP521R1_ENABLE_VALGRIND_CT "Build Valgrind constant-time taint test (requires valgrind/memcheck.h)" OFF)
 
 if(SECP521R1_ENABLE_MODULE_MUSIG AND NOT SECP521R1_ENABLE_MODULE_SCHNORRSIG)
     message(FATAL_ERROR "SECP521R1_ENABLE_MODULE_MUSIG requires SECP521R1_ENABLE_MODULE_SCHNORRSIG")
@@ -73,6 +74,9 @@ endif()
 if(NOT SECP521R1_ENABLE_HW_SHA)
     list(APPEND SECP521R1_DEFINES SECP521R1_DISABLE_HW_SHA)
 endif()
+if(SECP521R1_ENABLE_VALGRIND_CT)
+    list(APPEND SECP521R1_DEFINES VALGRIND)
+endif()
 
 set(SECP521R1_WARN_FLAGS "")
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
@@ -119,6 +123,13 @@ if(SECP521R1_BUILD_BENCH)
         target_compile_definitions(secp521r1_ct_test PRIVATE ${SECP521R1_DEFINES})
         target_compile_options(secp521r1_ct_test PRIVATE ${SECP521R1_WARN_FLAGS})
     endif()
+endif()
+
+if(SECP521R1_ENABLE_VALGRIND_CT)
+    add_executable(secp521r1_valgrind_ctime_test src/valgrind_ctime_test.c)
+    target_link_libraries(secp521r1_valgrind_ctime_test PRIVATE secp521r1)
+    target_compile_definitions(secp521r1_valgrind_ctime_test PRIVATE ${SECP521R1_DEFINES})
+    target_compile_options(secp521r1_valgrind_ctime_test PRIVATE ${SECP521R1_WARN_FLAGS})
 endif()
 
 install(TARGETS secp521r1

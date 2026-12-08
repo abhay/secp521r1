@@ -9,6 +9,7 @@ typedef struct {
      * ecmult_gen computes (s + blind)*G + initial, where initial = -blind*G. */
     secp521r1_scalar blind;
     secp521r1_gep initial;
+    int blinded;
     int built;
 } secp521r1_ecmult_gen_context;
 

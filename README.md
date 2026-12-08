@@ -69,13 +69,18 @@ ctest --test-dir build --output-on-failure
 python3 scripts/check_generated.py
 ```
 
-Run the Lean 4 differential fuzzer, OpenSSL/RFC 6979/Python cross-verification, benchmarks, and Welch's t-test constant-time checks:
+Run the Lean 4 differential fuzzer, OpenSSL/RFC 6979/Python cross-verification, benchmarks, Welch's t-test constant-time checks, and (on Linux with `valgrind`) deterministic `ctgrind` taint analysis:
 
 ```sh
 python3 scripts/diff_fuzz.py
 python3 scripts/cross_verify.py
 ./build/secp521r1_bench
 ./build/secp521r1_ct_test
+
+# Linux deterministic Valgrind constant-time taint check (also run in CI):
+cmake -S . -B build-ctgrind -DCMAKE_BUILD_TYPE=Release -DSECP521R1_ENABLE_VALGRIND_CT=ON
+cmake --build build-ctgrind --target secp521r1_valgrind_ctime_test
+valgrind --error-exitcode=42 ./build-ctgrind/secp521r1_valgrind_ctime_test
 ```
 
 ## Status & License

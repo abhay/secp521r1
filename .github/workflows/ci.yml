@@ -91,11 +91,14 @@ jobs:
           cmake --build build-san --parallel
           ctest --test-dir build-san --output-on-failure
 
-      - name: Valgrind check
+      - name: Valgrind memcheck & constant-time taint analysis (ctgrind)
         if: matrix.valgrind
         run: |
           sudo apt-get update && sudo apt-get install -y valgrind
           valgrind --error-exitcode=1 --leak-check=full ./build/secp521r1_tests
+          cmake -S . -B build-ctgrind -DCMAKE_BUILD_TYPE=Release -DSECP521R1_ENABLE_VALGRIND_CT=ON
+          cmake --build build-ctgrind --parallel --target secp521r1_valgrind_ctime_test
+          valgrind --error-exitcode=42 ./build-ctgrind/secp521r1_valgrind_ctime_test
 
       - name: Cross-verify against OpenSSL and Python
         if: matrix.cross_verify

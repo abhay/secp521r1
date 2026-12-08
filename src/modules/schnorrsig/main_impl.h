@@ -113,9 +113,7 @@ static int secp521r1_schnorrsig_sign_internal(const secp521r1_context *ctx, unsi
         return 0;
     }
 
-    if (secp521r1_extrakeys_ge_even_y(&pk)) {
-        secp521r1_scalar_negate(&sk, &sk);
-    }
+    secp521r1_scalar_cond_negate(&sk, secp521r1_extrakeys_ge_even_y(&pk));
     secp521r1_scalar_get_b66(seckey, &sk);
     secp521r1_fe_get_b66(pk_buf, &pk.x);
 
@@ -129,9 +127,7 @@ static int secp521r1_schnorrsig_sign_internal(const secp521r1_context *ctx, unsi
 
     secp521r1_fe_normalize(&r.x);
     secp521r1_fe_normalize(&r.y);
-    if (secp521r1_fe_is_odd(&r.y)) {
-        secp521r1_scalar_negate(&k, &k);
-    }
+    secp521r1_scalar_cond_negate(&k, secp521r1_fe_is_odd(&r.y));
     secp521r1_fe_get_b66(sig132, &r.x);
 
     secp521r1_schnorrsig_challenge(&e, sig132, msg, msglen, pk_buf);
@@ -139,7 +135,9 @@ static int secp521r1_schnorrsig_sign_internal(const secp521r1_context *ctx, unsi
     secp521r1_scalar_add(&e, &e, &k);
     secp521r1_scalar_get_b66(sig132 + 66, &e);
 
-    /* Fault-attack countermeasure: verify the produced signature before returning. */
+    /* Fault-attack countermeasure: verify the produced public signature before returning. */
+    SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
+    SECP521R1_DECLASSIFY(ctx, sig132, 132);
     {
         secp521r1_xonly_pubkey xpk;
         secp521r1_xonly_pubkey_save(&xpk, &pk);

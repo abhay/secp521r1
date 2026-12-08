@@ -89,18 +89,21 @@ static void secp521r1_ecmult_gen_raw(secp521r1_gep *r, const secp521r1_scalar *a
 static void secp521r1_ecmult_gen_context_init(secp521r1_ecmult_gen_context *ctx) {
     secp521r1_scalar_set_int(&ctx->blind, 0);
     secp521r1_gep_set_infinity(&ctx->initial);
+    ctx->blinded = 0;
     ctx->built = 0;
 }
 
 static void secp521r1_ecmult_gen_context_build(secp521r1_ecmult_gen_context *ctx) {
     secp521r1_scalar_set_int(&ctx->blind, 0);
     secp521r1_gep_set_infinity(&ctx->initial);
+    ctx->blinded = 0;
     ctx->built = 1;
 }
 
 static void secp521r1_ecmult_gen_context_clear(secp521r1_ecmult_gen_context *ctx) {
     secp521r1_scalar_clear(&ctx->blind);
     secp521r1_gep_clear(&ctx->initial);
+    ctx->blinded = 0;
     ctx->built = 0;
 }
 
@@ -114,6 +117,7 @@ static void secp521r1_ecmult_gen_blind(secp521r1_ecmult_gen_context *ctx, const 
     if (seed64 == NULL) {
         secp521r1_scalar_set_int(&ctx->blind, 0);
         secp521r1_gep_set_infinity(&ctx->initial);
+        ctx->blinded = 0;
         return;
     }
 
@@ -128,6 +132,7 @@ static void secp521r1_ecmult_gen_blind(secp521r1_ecmult_gen_context *ctx, const 
     secp521r1_ecmult_gen_raw(&bg, &b);
     secp521r1_gep_neg(&ctx->initial, &bg);
     ctx->blind = b;
+    ctx->blinded = 1;
 
     secp521r1_scalar_clear(&b);
     secp521r1_gep_clear(&bg);
@@ -139,7 +144,7 @@ static void secp521r1_ecmult_gen(const secp521r1_ecmult_gen_context *ctx, secp52
     secp521r1_scalar sa;
     secp521r1_gep acc;
 
-    if (ctx != NULL && !secp521r1_scalar_is_zero(&ctx->blind)) {
+    if (ctx != NULL && ctx->blinded) {
         secp521r1_scalar_add(&sa, a, &ctx->blind);
         secp521r1_ecmult_gen_raw(&acc, &sa);
         secp521r1_gep_add(r, &acc, &ctx->initial);

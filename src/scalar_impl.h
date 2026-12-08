@@ -237,13 +237,13 @@ static void secp521r1_scalar_set_b128_mod(secp521r1_scalar *r, const unsigned ch
 }
 
 static int secp521r1_scalar_set_b66_seckey(secp521r1_scalar *r, const unsigned char *bin) {
+    secp521r1_scalar zero;
     int overflow = 0;
     int valid;
+    secp521r1_scalar_set_int(&zero, 0);
     secp521r1_scalar_set_b66(r, bin, &overflow);
     valid = (!overflow) & (!secp521r1_scalar_is_zero(r));
-    if (!valid) {
-        secp521r1_scalar_clear(r);
-    }
+    secp521r1_scalar_cmov(r, &zero, !valid);
     return valid;
 }
 
@@ -419,7 +419,7 @@ static int secp521r1_scalar_cond_negate(secp521r1_scalar *r, int flag) {
     secp521r1_scalar_negate(&neg, r);
     secp521r1_scalar_cmov(r, &neg, flag);
     secp521r1_scalar_clear(&neg);
-    return flag ? -1 : 1;
+    return (int)(1LL - (int64_t)(secp521r1_ct_mask_u64(flag) & 2ULL));
 }
 
 static SECP521R1_INLINE int secp521r1_scalar_eq(const secp521r1_scalar *a, const secp521r1_scalar *b) {
