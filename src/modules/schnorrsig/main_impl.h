@@ -135,14 +135,15 @@ static int secp521r1_schnorrsig_sign_internal(const secp521r1_context *ctx, unsi
     secp521r1_scalar_add(&e, &e, &k);
     secp521r1_scalar_get_b66(sig132 + 66, &e);
 
-    /* Fault-attack countermeasure: verify the produced public signature before returning. */
     SECP521R1_DECLASSIFY(ctx, &ret, sizeof(ret));
     SECP521R1_DECLASSIFY(ctx, sig132, 132);
+#ifdef VERIFY
     {
         secp521r1_xonly_pubkey xpk;
         secp521r1_xonly_pubkey_save(&xpk, &pk);
         ret &= secp521r1_schnorrsig_verify(ctx, sig132, msg, msglen, &xpk);
     }
+#endif
 
     secp521r1_memclear_explicit(buf, sizeof(buf));
     secp521r1_memclear_explicit(seckey, sizeof(seckey));

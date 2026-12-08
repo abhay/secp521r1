@@ -29,258 +29,106 @@ static void secp521r1_fe_normalize_weak(secp521r1_fe *r) {
 }
 
 static void secp521r1_fe_mul(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b) {
-    secp521r1_fe ta = *a;
-    secp521r1_fe tb = *b;
-    uint64_t a0, a1, a2, a3, a4, a5, a6, a7, a8;
-    uint64_t b0, b1, b2, b3, b4, b5, b6, b7, b8;
+    uint64_t a0 = a->n[0], a1 = a->n[1], a2 = a->n[2];
+    uint64_t a3 = a->n[3], a4 = a->n[4], a5 = a->n[5];
+    uint64_t a6 = a->n[6], a7 = a->n[7], a8 = a->n[8];
+    uint64_t b0 = b->n[0], b1 = b->n[1], b2 = b->n[2];
+    uint64_t b3 = b->n[3], b4 = b->n[4], b5 = b->n[5];
+    uint64_t b6 = b->n[6], b7 = b->n[7], b8 = b->n[8];
     uint64_t a1_2, a2_2, a3_2, a4_2, a5_2, a6_2, a7_2, a8_2;
-    secp521r1_uint128 t, c0;
-    uint64_t out[9];
-    uint64_t c1;
-
-    secp521r1_fe_normalize_weak(&ta);
-    secp521r1_fe_normalize_weak(&tb);
-
-    a0 = ta.n[0]; a1 = ta.n[1]; a2 = ta.n[2]; a3 = ta.n[3]; a4 = ta.n[4];
-    a5 = ta.n[5]; a6 = ta.n[6]; a7 = ta.n[7]; a8 = ta.n[8];
-    b0 = tb.n[0]; b1 = tb.n[1]; b2 = tb.n[2]; b3 = tb.n[3]; b4 = tb.n[4];
-    b5 = tb.n[5]; b6 = tb.n[6]; b7 = tb.n[7]; b8 = tb.n[8];
+    secp521r1_uint128 s0, s1, s2, s3, s4, s5, s6, s7, s8, c0;
+    uint64_t o0, o1, o2, o3, o4, o5, o6, o7, o8, c1;
 
     a1_2 = a1 << 1; a2_2 = a2 << 1; a3_2 = a3 << 1; a4_2 = a4 << 1; a5_2 = a5 << 1; a6_2 = a6 << 1; a7_2 = a7 << 1; a8_2 = a8 << 1;
 
-    /* Column 0 */
-    t = secp521r1_u128_mul(a0, b0);
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_2, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_2, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_2, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_2, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_2, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_2, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b1));
-    out[0] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
+    s0 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b0), secp521r1_u128_mul(a1_2, b8)), secp521r1_u128_add(secp521r1_u128_mul(a2_2, b7), secp521r1_u128_mul(a3_2, b6))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4_2, b5), secp521r1_u128_mul(a5_2, b4)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6_2, b3), secp521r1_u128_mul(a7_2, b2)), secp521r1_u128_mul(a8_2, b1))));
+    s1 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b1), secp521r1_u128_mul(a1, b0)), secp521r1_u128_add(secp521r1_u128_mul(a2_2, b8), secp521r1_u128_mul(a3_2, b7))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4_2, b6), secp521r1_u128_mul(a5_2, b5)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6_2, b4), secp521r1_u128_mul(a7_2, b3)), secp521r1_u128_mul(a8_2, b2))));
+    s2 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b2), secp521r1_u128_mul(a1, b1)), secp521r1_u128_add(secp521r1_u128_mul(a2, b0), secp521r1_u128_mul(a3_2, b8))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4_2, b7), secp521r1_u128_mul(a5_2, b6)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6_2, b5), secp521r1_u128_mul(a7_2, b4)), secp521r1_u128_mul(a8_2, b3))));
+    s3 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b3), secp521r1_u128_mul(a1, b2)), secp521r1_u128_add(secp521r1_u128_mul(a2, b1), secp521r1_u128_mul(a3, b0))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4_2, b8), secp521r1_u128_mul(a5_2, b7)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6_2, b6), secp521r1_u128_mul(a7_2, b5)), secp521r1_u128_mul(a8_2, b4))));
+    s4 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b4), secp521r1_u128_mul(a1, b3)), secp521r1_u128_add(secp521r1_u128_mul(a2, b2), secp521r1_u128_mul(a3, b1))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4, b0), secp521r1_u128_mul(a5_2, b8)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6_2, b7), secp521r1_u128_mul(a7_2, b6)), secp521r1_u128_mul(a8_2, b5))));
+    s5 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b5), secp521r1_u128_mul(a1, b4)), secp521r1_u128_add(secp521r1_u128_mul(a2, b3), secp521r1_u128_mul(a3, b2))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4, b1), secp521r1_u128_mul(a5, b0)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6_2, b8), secp521r1_u128_mul(a7_2, b7)), secp521r1_u128_mul(a8_2, b6))));
+    s6 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b6), secp521r1_u128_mul(a1, b5)), secp521r1_u128_add(secp521r1_u128_mul(a2, b4), secp521r1_u128_mul(a3, b3))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4, b2), secp521r1_u128_mul(a5, b1)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6, b0), secp521r1_u128_mul(a7_2, b8)), secp521r1_u128_mul(a8_2, b7))));
+    s7 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b7), secp521r1_u128_mul(a1, b6)), secp521r1_u128_add(secp521r1_u128_mul(a2, b5), secp521r1_u128_mul(a3, b4))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4, b3), secp521r1_u128_mul(a5, b2)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6, b1), secp521r1_u128_mul(a7, b0)), secp521r1_u128_mul(a8_2, b8))));
+    s8 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, b8), secp521r1_u128_mul(a1, b7)), secp521r1_u128_add(secp521r1_u128_mul(a2, b6), secp521r1_u128_mul(a3, b5))), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4, b4), secp521r1_u128_mul(a5, b3)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a6, b2), secp521r1_u128_mul(a7, b1)), secp521r1_u128_mul(a8, b0))));
 
-    /* Column 1 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b0));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_2, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_2, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_2, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_2, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_2, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b2));
-    out[1] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
+    o0 = secp521r1_u128_lo(s0) & SECP521R1_FE_MASK58;
+    s1 = secp521r1_u128_add(s1, secp521r1_u128_rshift(s0, 58));
+    o1 = secp521r1_u128_lo(s1) & SECP521R1_FE_MASK58;
+    s2 = secp521r1_u128_add(s2, secp521r1_u128_rshift(s1, 58));
+    o2 = secp521r1_u128_lo(s2) & SECP521R1_FE_MASK58;
+    s3 = secp521r1_u128_add(s3, secp521r1_u128_rshift(s2, 58));
+    o3 = secp521r1_u128_lo(s3) & SECP521R1_FE_MASK58;
+    s4 = secp521r1_u128_add(s4, secp521r1_u128_rshift(s3, 58));
+    o4 = secp521r1_u128_lo(s4) & SECP521R1_FE_MASK58;
+    s5 = secp521r1_u128_add(s5, secp521r1_u128_rshift(s4, 58));
+    o5 = secp521r1_u128_lo(s5) & SECP521R1_FE_MASK58;
+    s6 = secp521r1_u128_add(s6, secp521r1_u128_rshift(s5, 58));
+    o6 = secp521r1_u128_lo(s6) & SECP521R1_FE_MASK58;
+    s7 = secp521r1_u128_add(s7, secp521r1_u128_rshift(s6, 58));
+    o7 = secp521r1_u128_lo(s7) & SECP521R1_FE_MASK58;
+    s8 = secp521r1_u128_add(s8, secp521r1_u128_rshift(s7, 58));
+    o8 = secp521r1_u128_lo(s8) & SECP521R1_FE_MASK57;
 
-    /* Column 2 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, b0));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_2, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_2, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_2, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_2, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b3));
-    out[2] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
+    c0 = secp521r1_u128_add_u64(secp521r1_u128_rshift(s8, 57), o0);
+    o0 = secp521r1_u128_lo(c0) & SECP521R1_FE_MASK58;
+    c1 = secp521r1_u128_lo(secp521r1_u128_rshift(c0, 58)) + o1;
+    o1 = c1 & SECP521R1_FE_MASK58;
+    o2 += (c1 >> 58);
 
-    /* Column 3 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3, b0));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_2, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_2, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_2, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b4));
-    out[3] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 4 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4, b0));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_2, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_2, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b5));
-    out[4] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 5 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5, b0));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_2, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b6));
-    out[5] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 6 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6, b0));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b7));
-    out[6] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 7 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7, b0));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, b8));
-    out[7] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 8 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0, b8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, b7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, b6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3, b5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4, b4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5, b3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6, b2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7, b1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8, b0));
-    out[8] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK57;
-    t = secp521r1_u128_rshift(t, 57);
-
-    c0 = secp521r1_u128_add_u64(t, out[0]);
-    out[0] = secp521r1_u128_lo(c0) & SECP521R1_FE_MASK58;
-    c1 = secp521r1_u128_lo(secp521r1_u128_rshift(c0, 58));
-    out[1] += c1;
-
-    r->n[0] = out[0]; r->n[1] = out[1]; r->n[2] = out[2];
-    r->n[3] = out[3]; r->n[4] = out[4]; r->n[5] = out[5];
-    r->n[6] = out[6]; r->n[7] = out[7]; r->n[8] = out[8];
+    r->n[0] = o0; r->n[1] = o1; r->n[2] = o2;
+    r->n[3] = o3; r->n[4] = o4; r->n[5] = o5;
+    r->n[6] = o6; r->n[7] = o7; r->n[8] = o8;
 }
 
 static void secp521r1_fe_sqr(secp521r1_fe *r, const secp521r1_fe *a) {
-    secp521r1_fe ta = *a;
-    uint64_t a0, a1, a2, a3, a4, a5, a6, a7, a8;
+    uint64_t a0 = a->n[0], a1 = a->n[1], a2 = a->n[2];
+    uint64_t a3 = a->n[3], a4 = a->n[4], a5 = a->n[5];
+    uint64_t a6 = a->n[6], a7 = a->n[7], a8 = a->n[8];
     uint64_t a0_2, a1_2, a2_2, a3_2, a5_2, a6_2, a7_2, a8_2;
     uint64_t a1_4, a2_4, a3_4, a4_4, a5_4, a6_4, a7_4;
-    secp521r1_uint128 t, c0;
-    uint64_t out[9];
-    uint64_t c1;
-
-    secp521r1_fe_normalize_weak(&ta);
-
-    a0 = ta.n[0]; a1 = ta.n[1]; a2 = ta.n[2]; a3 = ta.n[3]; a4 = ta.n[4];
-    a5 = ta.n[5]; a6 = ta.n[6]; a7 = ta.n[7]; a8 = ta.n[8];
+    secp521r1_uint128 s0, s1, s2, s3, s4, s5, s6, s7, s8, c0;
+    uint64_t o0, o1, o2, o3, o4, o5, o6, o7, o8, c1;
 
     a0_2 = a0 << 1; a1_2 = a1 << 1; a2_2 = a2 << 1; a3_2 = a3 << 1; a5_2 = a5 << 1; a6_2 = a6 << 1; a7_2 = a7 << 1; a8_2 = a8 << 1;
     a1_4 = a1 << 2; a2_4 = a2 << 2; a3_4 = a3 << 2; a4_4 = a4 << 2; a5_4 = a5 << 2; a6_4 = a6 << 2; a7_4 = a7 << 2;
 
-    /* Column 0 */
-    t = secp521r1_u128_mul(a0, a0);
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_4, a8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_4, a7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_4, a6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_4, a5));
-    out[0] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
+    s0 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0, a0), secp521r1_u128_mul(a1_4, a8)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a2_4, a7), secp521r1_u128_mul(a3_4, a6)), secp521r1_u128_mul(a4_4, a5)));
+    s1 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a1), secp521r1_u128_mul(a2_4, a8)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a3_4, a7), secp521r1_u128_mul(a4_4, a6)), secp521r1_u128_mul(a5_2, a5)));
+    s2 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a2), secp521r1_u128_mul(a1, a1)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a3_4, a8), secp521r1_u128_mul(a4_4, a7)), secp521r1_u128_mul(a5_4, a6)));
+    s3 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a3), secp521r1_u128_mul(a1_2, a2)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a4_4, a8), secp521r1_u128_mul(a5_4, a7)), secp521r1_u128_mul(a6_2, a6)));
+    s4 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a4), secp521r1_u128_mul(a1_2, a3)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a2, a2), secp521r1_u128_mul(a5_4, a8)), secp521r1_u128_mul(a6_4, a7)));
+    s5 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a5), secp521r1_u128_mul(a1_2, a4)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a2_2, a3), secp521r1_u128_mul(a6_4, a8)), secp521r1_u128_mul(a7_2, a7)));
+    s6 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a6), secp521r1_u128_mul(a1_2, a5)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a2_2, a4), secp521r1_u128_mul(a3, a3)), secp521r1_u128_mul(a7_4, a8)));
+    s7 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a7), secp521r1_u128_mul(a1_2, a6)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a2_2, a5), secp521r1_u128_mul(a3_2, a4)), secp521r1_u128_mul(a8_2, a8)));
+    s8 = secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a0_2, a8), secp521r1_u128_mul(a1_2, a7)), secp521r1_u128_add(secp521r1_u128_add(secp521r1_u128_mul(a2_2, a6), secp521r1_u128_mul(a3_2, a5)), secp521r1_u128_mul(a4, a4)));
 
-    /* Column 1 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_4, a8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_4, a7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_4, a6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_2, a5));
-    out[1] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
+    o0 = secp521r1_u128_lo(s0) & SECP521R1_FE_MASK58;
+    s1 = secp521r1_u128_add(s1, secp521r1_u128_rshift(s0, 58));
+    o1 = secp521r1_u128_lo(s1) & SECP521R1_FE_MASK58;
+    s2 = secp521r1_u128_add(s2, secp521r1_u128_rshift(s1, 58));
+    o2 = secp521r1_u128_lo(s2) & SECP521R1_FE_MASK58;
+    s3 = secp521r1_u128_add(s3, secp521r1_u128_rshift(s2, 58));
+    o3 = secp521r1_u128_lo(s3) & SECP521R1_FE_MASK58;
+    s4 = secp521r1_u128_add(s4, secp521r1_u128_rshift(s3, 58));
+    o4 = secp521r1_u128_lo(s4) & SECP521R1_FE_MASK58;
+    s5 = secp521r1_u128_add(s5, secp521r1_u128_rshift(s4, 58));
+    o5 = secp521r1_u128_lo(s5) & SECP521R1_FE_MASK58;
+    s6 = secp521r1_u128_add(s6, secp521r1_u128_rshift(s5, 58));
+    o6 = secp521r1_u128_lo(s6) & SECP521R1_FE_MASK58;
+    s7 = secp521r1_u128_add(s7, secp521r1_u128_rshift(s6, 58));
+    o7 = secp521r1_u128_lo(s7) & SECP521R1_FE_MASK58;
+    s8 = secp521r1_u128_add(s8, secp521r1_u128_rshift(s7, 58));
+    o8 = secp521r1_u128_lo(s8) & SECP521R1_FE_MASK57;
 
-    /* Column 2 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1, a1));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_4, a8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_4, a7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_4, a6));
-    out[2] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
+    c0 = secp521r1_u128_add_u64(secp521r1_u128_rshift(s8, 57), o0);
+    o0 = secp521r1_u128_lo(c0) & SECP521R1_FE_MASK58;
+    c1 = secp521r1_u128_lo(secp521r1_u128_rshift(c0, 58)) + o1;
+    o1 = c1 & SECP521R1_FE_MASK58;
+    o2 += (c1 >> 58);
 
-    /* Column 3 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_2, a2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4_4, a8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_4, a7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_2, a6));
-    out[3] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 4 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_2, a3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2, a2));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a5_4, a8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_4, a7));
-    out[4] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 5 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_2, a4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_2, a3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a6_4, a8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_2, a7));
-    out[5] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 6 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_2, a5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_2, a4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3, a3));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a7_4, a8));
-    out[6] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 7 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_2, a6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_2, a5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_2, a4));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a8_2, a8));
-    out[7] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK58;
-    t = secp521r1_u128_rshift(t, 58);
-
-    /* Column 8 */
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a0_2, a8));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a1_2, a7));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a2_2, a6));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a3_2, a5));
-    t = secp521r1_u128_add(t, secp521r1_u128_mul(a4, a4));
-    out[8] = secp521r1_u128_lo(t) & SECP521R1_FE_MASK57;
-    t = secp521r1_u128_rshift(t, 57);
-
-    c0 = secp521r1_u128_add_u64(t, out[0]);
-    out[0] = secp521r1_u128_lo(c0) & SECP521R1_FE_MASK58;
-    c1 = secp521r1_u128_lo(secp521r1_u128_rshift(c0, 58));
-    out[1] += c1;
-
-    r->n[0] = out[0]; r->n[1] = out[1]; r->n[2] = out[2];
-    r->n[3] = out[3]; r->n[4] = out[4]; r->n[5] = out[5];
-    r->n[6] = out[6]; r->n[7] = out[7]; r->n[8] = out[8];
+    r->n[0] = o0; r->n[1] = o1; r->n[2] = o2;
+    r->n[3] = o3; r->n[4] = o4; r->n[5] = o5;
+    r->n[6] = o6; r->n[7] = o7; r->n[8] = o8;
 }
 
 #endif /* SECP521R1_ARITH_GENERATED_FIELD_H */

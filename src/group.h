@@ -63,11 +63,15 @@ static void secp521r1_gej_set_infinity(secp521r1_gej *r);
 static void secp521r1_gej_set_ge(secp521r1_gej *r, const secp521r1_ge *a);
 static void secp521r1_gej_set_gep_var(secp521r1_gej *r, const secp521r1_gep *a);
 static void secp521r1_gep_set_gej_var(secp521r1_gep *r, const secp521r1_gej *a);
+static void secp521r1_gep_set_gej_nonzero(secp521r1_gep *r, const secp521r1_gej *a);
 static void secp521r1_ge_set_gej_var(secp521r1_ge *r, const secp521r1_gej *a);
 static int secp521r1_gej_is_infinity(const secp521r1_gej *a);
 static int secp521r1_gej_eq_x_var(const secp521r1_fe *x, const secp521r1_gej *a);
+static void secp521r1_gej_double_nonzero(secp521r1_gej *r, const secp521r1_gej *a);
 static void secp521r1_gej_double_var(secp521r1_gej *r, const secp521r1_gej *a);
+static void secp521r1_gej_add_nonzero(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_gej *b);
 static void secp521r1_gej_add_var(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_gej *b);
+static void secp521r1_gej_add_ge_nonzero(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_ge *b);
 static void secp521r1_gej_add_ge_var(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_ge *b);
 
 static void secp521r1_ge_to_storage(secp521r1_ge_storage *r, const secp521r1_ge *a);

@@ -9,6 +9,7 @@ import Secp521r1Proofs.RCB
 import Secp521r1Proofs.Comb8Witness
 import Secp521r1Proofs.Comb8
 import Secp521r1Proofs.Jacobian
+import Secp521r1Proofs.EcmultConst5
 import Secp521r1Proofs.SWU
 import Secp521r1Proofs.DER
 import Secp521r1Proofs.Hash

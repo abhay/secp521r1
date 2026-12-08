@@ -33,8 +33,11 @@ static void secp521r1_fe_get_b66(unsigned char *r, const secp521r1_fe *a);
 
 static void secp521r1_fe_negate(secp521r1_fe *r, const secp521r1_fe *a);
 static void secp521r1_fe_add(secp521r1_fe *r, const secp521r1_fe *a);
+static void secp521r1_fe_add_raw(secp521r1_fe *r, const secp521r1_fe *a);
 static void secp521r1_fe_sub(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b);
+static void secp521r1_fe_sub_raw(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b);
 static void secp521r1_fe_mul_int(secp521r1_fe *r, int a);
+static void secp521r1_fe_mul_int_raw(secp521r1_fe *r, int a);
 static void secp521r1_fe_half(secp521r1_fe *r);
 static void secp521r1_fe_mul(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b);
 static void secp521r1_fe_sqr(secp521r1_fe *r, const secp521r1_fe *a);

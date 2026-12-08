@@ -9,6 +9,7 @@ import Secp521r1Proofs.Scalar
 import Secp521r1Proofs.ArithIR
 import Secp521r1Proofs.Group
 import Secp521r1Proofs.Comb8
+import Secp521r1Proofs.EcmultConst5
 import Secp521r1Proofs.P2MR
 import Secp521r1Proofs.SHRINCS
 
@@ -16,6 +17,7 @@ open Secp521r1.Field
 open Secp521r1.Scalar
 open Secp521r1.Group
 open Secp521r1.Comb8
+open Secp521r1.EcmultConst5
 open Secp521r1.P2MR
 open Secp521r1.SHRINCS
 
@@ -93,6 +95,8 @@ def generateHeader : String :=
   "/* 8-tooth signed comb scalar recoding constants: (2^528 - 1) mod n and (n + 1) / 2 */\n" ++
   s!"#define SECP521R1_SPEC_COMB8_OFFSET_LIMBS \\\n    {fmtU64Limbs COMB8_OFFSET 9}\n\n" ++
   s!"#define SECP521R1_SPEC_COMB8_INV2_LIMBS \\\n    {fmtU64Limbs COMB8_INV2 9}\n\n" ++
+  "/* 5-bit signed-odd ecmult_const scalar recoding offset: (2^525 - 1) mod n */\n" ++
+  s!"#define SECP521R1_SPEC_ECMULT_CONST5_OFFSET_LIMBS \\\n    {fmtU64Limbs ECMULT_CONST5_OFFSET 9}\n\n" ++
   "/* NIST P-521 curve parameter b (9 x 58-bit limbs) */\n" ++
   s!"#define SECP521R1_SPEC_CURVE_B_INIT \\\n    {fmtFeConst (natToFe CURVE_B)}\n\n" ++
   "/* NIST P-521 generator G = (Gx, Gy) (9 x 58-bit limbs) */\n" ++

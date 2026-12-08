@@ -67,7 +67,6 @@ static int secp521r1_ge_is_valid_var(const secp521r1_ge *a) {
 static void secp521r1_ge_neg(secp521r1_ge *r, const secp521r1_ge *a) {
     *r = *a;
     secp521r1_fe_negate(&r->y, &r->y);
-    secp521r1_fe_normalize(&r->y);
 }
 
 static void secp521r1_ge_set_infinity(secp521r1_ge *r) {
@@ -148,36 +147,31 @@ static void secp521r1_gep_double(secp521r1_gep *r, const secp521r1_gep *a) {
     secp521r1_fe_sqr(&t1, &Y);
     secp521r1_fe_sqr(&t2, &Z);
     secp521r1_fe_mul(&t3, &X, &Y);
-    secp521r1_fe_add(&t3, &t3);
+    secp521r1_fe_add_raw(&t3, &t3);
     secp521r1_fe_mul(&Z3, &X, &Z);
     secp521r1_fe_add(&Z3, &Z3);
     secp521r1_fe_mul(&Y3, &secp521r1_curve_b, &t2);
     secp521r1_fe_sub(&Y3, &Y3, &Z3);
-    X3 = Y3; secp521r1_fe_add(&X3, &X3);
-    secp521r1_fe_add(&Y3, &X3);
-    secp521r1_fe_sub(&X3, &t1, &Y3);
-    secp521r1_fe_add(&Y3, &t1);
+    secp521r1_fe_mul_int(&Y3, 3);
+    secp521r1_fe_sub_raw(&X3, &t1, &Y3);
+    secp521r1_fe_add_raw(&Y3, &t1);
     secp521r1_fe_mul(&Y3, &X3, &Y3);
     secp521r1_fe_mul(&X3, &X3, &t3);
-    t3 = t2; secp521r1_fe_add(&t3, &t3);
-    secp521r1_fe_add(&t2, &t3);
+    secp521r1_fe_mul_int(&t2, 3);
     secp521r1_fe_mul(&Z3, &secp521r1_curve_b, &Z3);
-    secp521r1_fe_sub(&Z3, &Z3, &t2);
+    secp521r1_fe_sub_raw(&Z3, &Z3, &t2);
     secp521r1_fe_sub(&Z3, &Z3, &t0);
-    t3 = Z3; secp521r1_fe_add(&t3, &t3);
-    secp521r1_fe_add(&Z3, &t3);
-    t3 = t0; secp521r1_fe_add(&t3, &t3);
-    secp521r1_fe_add(&t0, &t3);
-    secp521r1_fe_sub(&t0, &t0, &t2);
+    secp521r1_fe_mul_int_raw(&Z3, 3);
+    secp521r1_fe_mul_int(&t0, 3);
+    secp521r1_fe_sub_raw(&t0, &t0, &t2);
     secp521r1_fe_mul(&t0, &t0, &Z3);
     secp521r1_fe_add(&Y3, &t0);
     secp521r1_fe_mul(&t0, &Y, &Z);
-    secp521r1_fe_add(&t0, &t0);
+    secp521r1_fe_add_raw(&t0, &t0);
     secp521r1_fe_mul(&Z3, &t0, &Z3);
     secp521r1_fe_sub(&X3, &X3, &Z3);
     secp521r1_fe_mul(&Z3, &t0, &t1);
-    secp521r1_fe_add(&Z3, &Z3);
-    secp521r1_fe_add(&Z3, &Z3);
+    secp521r1_fe_mul_int(&Z3, 4);
 
     r->x = X3;
     r->y = Y3;
@@ -251,31 +245,27 @@ static void secp521r1_gep_add_ge(secp521r1_gep *r, const secp521r1_gep *a, const
 
     secp521r1_fe_mul(&t0, &X1, &X2);
     secp521r1_fe_mul(&t1, &Y1, &Y2);
-    t3 = X2; secp521r1_fe_add(&t3, &Y2);
-    t4 = X1; secp521r1_fe_add(&t4, &Y1);
+    t3 = X2; secp521r1_fe_add_raw(&t3, &Y2);
+    t4 = X1; secp521r1_fe_add_raw(&t4, &Y1);
     secp521r1_fe_mul(&t3, &t3, &t4);
     t4 = t0; secp521r1_fe_add(&t4, &t1);
-    secp521r1_fe_sub(&t3, &t3, &t4);
+    secp521r1_fe_sub_raw(&t3, &t3, &t4);
     secp521r1_fe_mul(&t4, &Y2, &Z1);
-    secp521r1_fe_add(&t4, &Y1);
+    secp521r1_fe_add_raw(&t4, &Y1);
     secp521r1_fe_mul(&Y3, &X2, &Z1);
     secp521r1_fe_add(&Y3, &X1);
     secp521r1_fe_mul(&Z3, &secp521r1_curve_b, &Z1);
     secp521r1_fe_sub(&X3, &Y3, &Z3);
-    Z3 = X3; secp521r1_fe_add(&Z3, &Z3);
-    secp521r1_fe_add(&X3, &Z3);
-    secp521r1_fe_sub(&Z3, &t1, &X3);
-    secp521r1_fe_add(&X3, &t1);
+    secp521r1_fe_mul_int(&X3, 3);
+    secp521r1_fe_sub_raw(&Z3, &t1, &X3);
+    secp521r1_fe_add_raw(&X3, &t1);
     secp521r1_fe_mul(&Y3, &secp521r1_curve_b, &Y3);
-    t1 = Z1; secp521r1_fe_add(&t1, &t1);
-    t2 = t1; secp521r1_fe_add(&t2, &Z1);
-    secp521r1_fe_sub(&Y3, &Y3, &t2);
+    t2 = Z1; secp521r1_fe_mul_int(&t2, 3);
+    secp521r1_fe_sub_raw(&Y3, &Y3, &t2);
     secp521r1_fe_sub(&Y3, &Y3, &t0);
-    t1 = Y3; secp521r1_fe_add(&t1, &t1);
-    secp521r1_fe_add(&Y3, &t1);
-    t1 = t0; secp521r1_fe_add(&t1, &t1);
-    secp521r1_fe_add(&t0, &t1);
-    secp521r1_fe_sub(&t0, &t0, &t2);
+    secp521r1_fe_mul_int_raw(&Y3, 3);
+    secp521r1_fe_mul_int(&t0, 3);
+    secp521r1_fe_sub_raw(&t0, &t0, &t2);
     secp521r1_fe_mul(&t1, &t4, &Y3);
     secp521r1_fe_mul(&t2, &t0, &Y3);
     secp521r1_fe_mul(&Y3, &X3, &Z3);
@@ -324,16 +314,20 @@ static void secp521r1_gej_set_gep_var(secp521r1_gej *r, const secp521r1_gep *a) 
     r->infinity = 0;
 }
 
-static void secp521r1_gep_set_gej_var(secp521r1_gep *r, const secp521r1_gej *a) {
+static void secp521r1_gep_set_gej_nonzero(secp521r1_gep *r, const secp521r1_gej *a) {
     secp521r1_fe z2;
-    if (a->infinity) {
-        secp521r1_gep_set_infinity(r);
-        return;
-    }
     secp521r1_fe_sqr(&z2, &a->z);
     secp521r1_fe_mul(&r->x, &a->x, &a->z);
     r->y = a->y;
     secp521r1_fe_mul(&r->z, &z2, &a->z);
+}
+
+static void secp521r1_gep_set_gej_var(secp521r1_gep *r, const secp521r1_gej *a) {
+    if (a->infinity) {
+        secp521r1_gep_set_infinity(r);
+        return;
+    }
+    secp521r1_gep_set_gej_nonzero(r, a);
 }
 
 static void secp521r1_ge_set_gej_var(secp521r1_ge *r, const secp521r1_gej *a) {
@@ -368,25 +362,20 @@ static int secp521r1_gej_eq_x_var(const secp521r1_fe *x, const secp521r1_gej *a)
     return secp521r1_fe_equal(&a->x, &rhs);
 }
 
-/* Variable-time Jacobian doubling exploiting a = -3 (EFD dbl-2001-b, 3M + 5S).
- * Exact mirror of kernel-verified Secp521r1.Jacobian.jacDbl. */
-static void secp521r1_gej_double_var(secp521r1_gej *r, const secp521r1_gej *a) {
+/* Branchless Jacobian doubling for finite P-521 points exploiting a = -3 (EFD dbl-2001-b, 3M + 5S).
+ * Safe on all finite P-521 points because Secp521r1.Jacobian.curve_no_2torsion proves y != 0. */
+static void secp521r1_gej_double_nonzero(secp521r1_gej *r, const secp521r1_gej *a) {
     secp521r1_fe delta, gamma, beta, alpha, t0, t1, x3, y3, z3;
-
-    if (a->infinity || secp521r1_fe_is_zero(&a->y)) {
-        secp521r1_gej_set_infinity(r);
-        return;
-    }
 
     secp521r1_fe_sqr(&delta, &a->z);
     secp521r1_fe_sqr(&gamma, &a->y);
     secp521r1_fe_mul(&beta, &a->x, &gamma);
 
-    secp521r1_fe_sub(&t0, &a->x, &delta);
+    secp521r1_fe_sub_raw(&t0, &a->x, &delta);
     t1 = a->x;
-    secp521r1_fe_add(&t1, &delta);
+    secp521r1_fe_add_raw(&t1, &delta);
     secp521r1_fe_mul(&alpha, &t0, &t1);
-    secp521r1_fe_mul_int(&alpha, 3);
+    secp521r1_fe_mul_int_raw(&alpha, 3);
 
     secp521r1_fe_sqr(&x3, &alpha);
     t0 = beta;
@@ -394,18 +383,77 @@ static void secp521r1_gej_double_var(secp521r1_gej *r, const secp521r1_gej *a) {
     secp521r1_fe_sub(&x3, &x3, &t0);
 
     z3 = a->y;
-    secp521r1_fe_add(&z3, &a->z);
+    secp521r1_fe_add_raw(&z3, &a->z);
     secp521r1_fe_sqr(&z3, &z3);
-    secp521r1_fe_sub(&z3, &z3, &gamma);
+    secp521r1_fe_sub_raw(&z3, &z3, &gamma);
     secp521r1_fe_sub(&z3, &z3, &delta);
 
     t0 = beta;
     secp521r1_fe_mul_int(&t0, 4);
-    secp521r1_fe_sub(&t0, &t0, &x3);
+    secp521r1_fe_sub_raw(&t0, &t0, &x3);
     secp521r1_fe_mul(&y3, &alpha, &t0);
     secp521r1_fe_sqr(&t1, &gamma);
     secp521r1_fe_mul_int(&t1, 8);
     secp521r1_fe_sub(&y3, &y3, &t1);
+
+    r->x = x3;
+    r->y = y3;
+    r->z = z3;
+    r->infinity = 0;
+}
+
+/* Variable-time Jacobian doubling exploiting a = -3 (EFD dbl-2001-b, 3M + 5S).
+ * Exact mirror of kernel-verified Secp521r1.Jacobian.jacDbl. */
+static void secp521r1_gej_double_var(secp521r1_gej *r, const secp521r1_gej *a) {
+    if (a->infinity) {
+        secp521r1_gej_set_infinity(r);
+        return;
+    }
+    secp521r1_gej_double_nonzero(r, a);
+}
+
+/* Branchless Jacobian + Jacobian addition (EFD add-2007-bl, 11M + 5S) for distinct finite
+ * points with a != +-b (guaranteed e.g. by Secp521r1.EcmultConst5.ecmultConst5_precomp_no_collision). */
+static void secp521r1_gej_add_nonzero(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_gej *b) {
+    secp521r1_fe z1z1, z2z2, u1, u2, s1, s2, h, rr, i_val, j_val, v, t0, x3, y3, z3;
+
+    secp521r1_fe_sqr(&z1z1, &a->z);
+    secp521r1_fe_sqr(&z2z2, &b->z);
+    secp521r1_fe_mul(&u1, &a->x, &z2z2);
+    secp521r1_fe_mul(&u2, &b->x, &z1z1);
+    secp521r1_fe_mul(&t0, &b->z, &z2z2);
+    secp521r1_fe_mul(&s1, &a->y, &t0);
+    secp521r1_fe_mul(&t0, &a->z, &z1z1);
+    secp521r1_fe_mul(&s2, &b->y, &t0);
+
+    secp521r1_fe_sub(&h, &u2, &u1);
+    secp521r1_fe_sub(&rr, &s2, &s1);
+    secp521r1_fe_add_raw(&rr, &rr);
+
+    i_val = h;
+    secp521r1_fe_add_raw(&i_val, &i_val);
+    secp521r1_fe_sqr(&i_val, &i_val);
+    secp521r1_fe_mul(&j_val, &h, &i_val);
+    secp521r1_fe_mul(&v, &u1, &i_val);
+
+    secp521r1_fe_sqr(&x3, &rr);
+    secp521r1_fe_sub_raw(&x3, &x3, &j_val);
+    t0 = v;
+    secp521r1_fe_add(&t0, &t0);
+    secp521r1_fe_sub(&x3, &x3, &t0);
+
+    secp521r1_fe_sub_raw(&t0, &v, &x3);
+    secp521r1_fe_mul(&y3, &rr, &t0);
+    secp521r1_fe_mul(&t0, &s1, &j_val);
+    secp521r1_fe_add(&t0, &t0);
+    secp521r1_fe_sub(&y3, &y3, &t0);
+
+    z3 = a->z;
+    secp521r1_fe_add_raw(&z3, &b->z);
+    secp521r1_fe_sqr(&z3, &z3);
+    secp521r1_fe_sub_raw(&z3, &z3, &z1z1);
+    secp521r1_fe_sub(&z3, &z3, &z2z2);
+    secp521r1_fe_mul(&z3, &z3, &h);
 
     r->x = x3;
     r->y = y3;
@@ -442,7 +490,7 @@ static void secp521r1_gej_add_var(secp521r1_gej *r, const secp521r1_gej *a, cons
 
     if (secp521r1_fe_is_zero(&h)) {
         if (secp521r1_fe_is_zero(&rr)) {
-            secp521r1_gej_double_var(r, a);
+            secp521r1_gej_double_nonzero(r, a);
         } else {
             secp521r1_gej_set_infinity(r);
         }
@@ -450,29 +498,73 @@ static void secp521r1_gej_add_var(secp521r1_gej *r, const secp521r1_gej *a, cons
     }
 
     i_val = h;
-    secp521r1_fe_add(&i_val, &i_val);
+    secp521r1_fe_add_raw(&i_val, &i_val);
     secp521r1_fe_sqr(&i_val, &i_val);
     secp521r1_fe_mul(&j_val, &h, &i_val);
     secp521r1_fe_mul(&v, &u1, &i_val);
 
     secp521r1_fe_sqr(&x3, &rr);
-    secp521r1_fe_sub(&x3, &x3, &j_val);
+    secp521r1_fe_sub_raw(&x3, &x3, &j_val);
     t0 = v;
     secp521r1_fe_add(&t0, &t0);
     secp521r1_fe_sub(&x3, &x3, &t0);
 
-    secp521r1_fe_sub(&t0, &v, &x3);
+    secp521r1_fe_sub_raw(&t0, &v, &x3);
     secp521r1_fe_mul(&y3, &rr, &t0);
     secp521r1_fe_mul(&t0, &s1, &j_val);
     secp521r1_fe_add(&t0, &t0);
     secp521r1_fe_sub(&y3, &y3, &t0);
 
     z3 = a->z;
-    secp521r1_fe_add(&z3, &b->z);
+    secp521r1_fe_add_raw(&z3, &b->z);
     secp521r1_fe_sqr(&z3, &z3);
-    secp521r1_fe_sub(&z3, &z3, &z1z1);
+    secp521r1_fe_sub_raw(&z3, &z3, &z1z1);
     secp521r1_fe_sub(&z3, &z3, &z2z2);
     secp521r1_fe_mul(&z3, &z3, &h);
+
+    r->x = x3;
+    r->y = y3;
+    r->z = z3;
+    r->infinity = 0;
+}
+
+/* Branchless Jacobian + affine mixed addition (EFD madd-2007-bl, 7M + 4S) for distinct finite
+ * points with a != +-b (guaranteed by Secp521r1.EcmultConst5.ecmultConst5_no_collision). */
+static void secp521r1_gej_add_ge_nonzero(secp521r1_gej *r, const secp521r1_gej *a, const secp521r1_ge *b) {
+    secp521r1_fe z1z1, u2, s2, h, rr, hh, i_val, j_val, v, t0, x3, y3, z3;
+
+    secp521r1_fe_sqr(&z1z1, &a->z);
+    secp521r1_fe_mul(&u2, &b->x, &z1z1);
+    secp521r1_fe_mul(&t0, &a->z, &z1z1);
+    secp521r1_fe_mul(&s2, &b->y, &t0);
+
+    secp521r1_fe_sub(&h, &u2, &a->x);
+    secp521r1_fe_sub(&rr, &s2, &a->y);
+    secp521r1_fe_add_raw(&rr, &rr);
+
+    secp521r1_fe_sqr(&hh, &h);
+    i_val = hh;
+    secp521r1_fe_mul_int(&i_val, 4);
+    secp521r1_fe_mul(&j_val, &h, &i_val);
+    secp521r1_fe_mul(&v, &a->x, &i_val);
+
+    secp521r1_fe_sqr(&x3, &rr);
+    secp521r1_fe_sub_raw(&x3, &x3, &j_val);
+    t0 = v;
+    secp521r1_fe_add(&t0, &t0);
+    secp521r1_fe_sub(&x3, &x3, &t0);
+
+    secp521r1_fe_sub_raw(&t0, &v, &x3);
+    secp521r1_fe_mul(&y3, &rr, &t0);
+    secp521r1_fe_mul(&t0, &a->y, &j_val);
+    secp521r1_fe_add(&t0, &t0);
+    secp521r1_fe_sub(&y3, &y3, &t0);
+
+    z3 = a->z;
+    secp521r1_fe_add_raw(&z3, &h);
+    secp521r1_fe_sqr(&z3, &z3);
+    secp521r1_fe_sub_raw(&z3, &z3, &z1z1);
+    secp521r1_fe_sub(&z3, &z3, &hh);
 
     r->x = x3;
     r->y = y3;
@@ -505,7 +597,7 @@ static void secp521r1_gej_add_ge_var(secp521r1_gej *r, const secp521r1_gej *a, c
 
     if (secp521r1_fe_is_zero(&h)) {
         if (secp521r1_fe_is_zero(&rr)) {
-            secp521r1_gej_double_var(r, a);
+            secp521r1_gej_double_nonzero(r, a);
         } else {
             secp521r1_gej_set_infinity(r);
         }
@@ -519,21 +611,21 @@ static void secp521r1_gej_add_ge_var(secp521r1_gej *r, const secp521r1_gej *a, c
     secp521r1_fe_mul(&v, &a->x, &i_val);
 
     secp521r1_fe_sqr(&x3, &rr);
-    secp521r1_fe_sub(&x3, &x3, &j_val);
+    secp521r1_fe_sub_raw(&x3, &x3, &j_val);
     t0 = v;
     secp521r1_fe_add(&t0, &t0);
     secp521r1_fe_sub(&x3, &x3, &t0);
 
-    secp521r1_fe_sub(&t0, &v, &x3);
+    secp521r1_fe_sub_raw(&t0, &v, &x3);
     secp521r1_fe_mul(&y3, &rr, &t0);
     secp521r1_fe_mul(&t0, &a->y, &j_val);
     secp521r1_fe_add(&t0, &t0);
     secp521r1_fe_sub(&y3, &y3, &t0);
 
     z3 = a->z;
-    secp521r1_fe_add(&z3, &h);
+    secp521r1_fe_add_raw(&z3, &h);
     secp521r1_fe_sqr(&z3, &z3);
-    secp521r1_fe_sub(&z3, &z3, &z1z1);
+    secp521r1_fe_sub_raw(&z3, &z3, &z1z1);
     secp521r1_fe_sub(&z3, &z3, &hh);
 
     r->x = x3;

@@ -60,6 +60,18 @@
     0xffffffffffffffffULL,\
     0x00000000000000ffULL
 
+/* 5-bit signed-odd ecmult_const scalar recoding offset: (2^525 - 1) mod n */
+#define SECP521R1_SPEC_ECMULT_CONST5_OFFSET_LIMBS \
+    0x49048e16ec79bf6fULL,\
+    0x44a36477663b8514ULL,\
+    0x033feb708f65a2fcULL,\
+    0xe79787c40d069948ULL,\
+    0x000000000000005aULL,\
+    0x0000000000000000ULL,\
+    0x0000000000000000ULL,\
+    0x0000000000000000ULL,\
+    0x0000000000000000ULL
+
 /* NIST P-521 curve parameter b (9 x 58-bit limbs) */
 #define SECP521R1_SPEC_CURVE_B_INIT \
     SECP521R1_FE_CONST(\

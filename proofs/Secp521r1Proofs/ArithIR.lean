@@ -172,7 +172,34 @@ theorem feNormWeakIR_correct (a : Fe) (ha : FeLimbsLt a (2 ^ 62)) :
            ha64.2.2.2.2.2.2.2.1 ha64.2.2.2.2.2.2.2.2,
          feNormWeakIR_no_u64_overflow a ha63⟩
 
+theorem feWeakNorm_toLimbsLt60 {a : Fe} (h : a.WeakNorm) : FeLimbsLt a (2 ^ 60) := by
+  rcases h with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  unfold FeLimbsLt B58 B57 at *
+  exact ⟨by omega, by omega, by omega, by omega, by omega,
+         by omega, by omega, by omega, by omega⟩
+
 theorem feWeakNorm_toLimbsLt62 {a : Fe} (h : a.WeakNorm) : FeLimbsLt a (2 ^ 62) := by
+  rcases h with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  unfold FeLimbsLt B58 B57 at *
+  exact ⟨by omega, by omega, by omega, by omega, by omega,
+         by omega, by omega, by omega, by omega⟩
+
+/-- Tight output bound for `secp521r1_fe_mul` and `secp521r1_fe_sqr`:
+    `n0, n1, n3..n7 < 2^58`, `n2 ≤ 2^58`, `n8 < 2^57`.
+    Implies `FeLimbsLt r (2 ^ 59)` (and `< 2^60`), and ensures `2*MASK58 - n[i] ≥ 0`
+    and `2*MASK57 - n[8] ≥ 0` so `fe_negate` and `fe_sub` never underflow. -/
+def FeMulOut (r : Fe) : Prop :=
+  r.n0 < B58 ∧ r.n1 < B58 ∧ r.n2 ≤ B58 ∧
+  r.n3 < B58 ∧ r.n4 < B58 ∧ r.n5 < B58 ∧
+  r.n6 < B58 ∧ r.n7 < B58 ∧ r.n8 < B57
+
+theorem FeMulOut.toLimbsLt59 {r : Fe} (h : FeMulOut r) : FeLimbsLt r (2 ^ 59) := by
+  rcases h with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  unfold FeLimbsLt B58 B57 at *
+  exact ⟨by omega, by omega, by omega, by omega, by omega,
+         by omega, by omega, by omega, by omega⟩
+
+theorem FeMulOut.toLimbsLt60 {r : Fe} (h : FeMulOut r) : FeLimbsLt r (2 ^ 60) := by
   rcases h with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
   unfold FeLimbsLt B58 B57 at *
   exact ⟨by omega, by omega, by omega, by omega, by omega,
@@ -225,84 +252,142 @@ def feSqrColsIR : List (List FeTerm) :=
 def evalFeTerm (a b : Fe) (t : FeTerm) : Nat :=
   (t.coeff * feLimb a t.aIdx) * feLimb b t.bIdx
 
-/-- Evaluate a column's list of terms left-to-right (matching C accumulation order). -/
+/-- Evaluate a column's list of terms left-to-right. -/
 def evalFeTermList (a b : Fe) : List FeTerm → Nat
   | [] => 0
   | t :: ts => evalFeTerm a b t + evalFeTermList a b ts
 
-/-- Evaluate a 9-column field schedule into raw column sums. -/
+/-- Evaluate a column's list of terms via a balanced 2-way tree sum,
+    matching the emitted C99 reduction tree for optimal ILP. -/
+def evalFeTermTree (a b : Fe) : List FeTerm → Nat
+  | [] => 0
+  | [t] => evalFeTerm a b t
+  | [t0, t1] => evalFeTerm a b t0 + evalFeTerm a b t1
+  | [t0, t1, t2] => (evalFeTerm a b t0 + evalFeTerm a b t1) + evalFeTerm a b t2
+  | t0 :: t1 :: t2 :: t3 :: rest =>
+      let ts := t0 :: t1 :: t2 :: t3 :: rest
+      let mid := ts.length / 2
+      evalFeTermTree a b (ts.take mid) + evalFeTermTree a b (ts.drop mid)
+termination_by ts => ts.length
+decreasing_by
+  all_goals simp only [List.length_take, List.length_drop, List.length_cons]; omega
+
+private theorem evalFeTermList_append (a b : Fe) (xs ys : List FeTerm) :
+    evalFeTermList a b (xs ++ ys) = evalFeTermList a b xs + evalFeTermList a b ys := by
+  induction xs with
+  | nil => simp [evalFeTermList]
+  | cons x xs ih => simp [evalFeTermList, ih, Nat.add_assoc]
+
+theorem evalFeTermTree_eq_list (a b : Fe) : ∀ ts : List FeTerm,
+    evalFeTermTree a b ts = evalFeTermList a b ts
+  | [] => by simp [evalFeTermTree, evalFeTermList]
+  | [_] => by simp [evalFeTermTree, evalFeTermList]
+  | [_, _] => by simp [evalFeTermTree, evalFeTermList]
+  | [_, _, _] => by simp [evalFeTermTree, evalFeTermList, Nat.add_assoc]
+  | t0 :: t1 :: t2 :: t3 :: rest => by
+      let ts := t0 :: t1 :: t2 :: t3 :: rest
+      let mid := ts.length / 2
+      have ih1 := evalFeTermTree_eq_list a b (ts.take mid)
+      have ih2 := evalFeTermTree_eq_list a b (ts.drop mid)
+      unfold evalFeTermTree
+      dsimp only
+      change evalFeTermTree a b (ts.take mid) + evalFeTermTree a b (ts.drop mid) = evalFeTermList a b ts
+      rw [ih1, ih2, ← evalFeTermList_append, List.take_append_drop]
+termination_by ts => ts.length
+decreasing_by
+  all_goals simp only [List.length_take, List.length_drop, List.length_cons]; omega
+
+/-- Sum of term weights in a field column. -/
+def feColWeight : List FeTerm → Nat
+  | [] => 0
+  | tm :: ts => tm.coeff + feColWeight ts
+
+/-- Evaluate a 9-column field schedule into 9 independent parallel column sums `s0..s8`. -/
 def evalFeColsRaw (cols : List (List FeTerm)) (a b : Fe) : Fe :=
   match cols with
   | [c0, c1, c2, c3, c4, c5, c6, c7, c8] =>
-      ⟨ evalFeTermList a b c0,
-        evalFeTermList a b c1,
-        evalFeTermList a b c2,
-        evalFeTermList a b c3,
-        evalFeTermList a b c4,
-        evalFeTermList a b c5,
-        evalFeTermList a b c6,
-        evalFeTermList a b c7,
-        evalFeTermList a b c8 ⟩
+      ⟨ evalFeTermTree a b c0,
+        evalFeTermTree a b c1,
+        evalFeTermTree a b c2,
+        evalFeTermTree a b c3,
+        evalFeTermTree a b c4,
+        evalFeTermTree a b c5,
+        evalFeTermTree a b c6,
+        evalFeTermTree a b c7,
+        evalFeTermTree a b c8 ⟩
   | _ => ⟨0, 0, 0, 0, 0, 0, 0, 0, 0⟩
 
-/-- Straight-line column carry + wrap pass for `fe_mul` / `fe_sqr`.
-    Stops with `out1 = o1 + c1 < 2^58 + 2^10 < 2^59`, which already satisfies `WeakNorm`
-    without a redundant trailing `fe_normalize_weak`. -/
+/-- Straight-line carry propagation + Mersenne wrap for parallel-column `fe_mul` / `fe_sqr`.
+    Propagates `s0..s8` sequentially, wraps `s8' / 2^57` into `o0`, propagates into `o1` and `o2`,
+    producing `FeMulOut` (`o0, o1, o3..o7 < 2^58`, `o2 ≤ 2^58`, `o8 < 2^57`). -/
 def evalFeColsCarryWrap (raw : Fe) : Fe :=
-  let (o, c) := carryChain raw
-  let c0 := c + o.n0
-  let o0 := c0 % B58
-  let c1 := c0 / B58
-  ⟨o0, o.n1 + c1, o.n2, o.n3, o.n4, o.n5, o.n6, o.n7, o.n8⟩
+  let (o, w) := carryChain raw
+  let c0 := w + o.n0
+  let o0' := c0 % B58
+  let c1 := c0 / B58 + o.n1
+  let o1' := c1 % B58
+  let o2' := o.n2 + c1 / B58
+  ⟨o0', o1', o2', o.n3, o.n4, o.n5, o.n6, o.n7, o.n8⟩
 
-/-- Overflow-freedom predicate for a 9-column field schedule on inputs `a, b`:
-    1. Every pre-shifted operand `coeff * a[i]` fits in `uint64_t` (`< 2^64`).
-    2. Every 128-bit column accumulator `t0..t8` and wrap accumulator `c0` fits in `uint128_t` (`< 2^128`).
-    3. Wrapped carry `c1` and final `out1 = o1 + c1` fit in `uint64_t` (`< 2^64`). -/
-def feColsNoOverflow (cols : List (List FeTerm)) (a b : Fe) : Prop :=
-  (∀ col ∈ cols, ∀ tm ∈ col, tm.coeff * feLimb a tm.aIdx < B64 ∧ feLimb b tm.bIdx < B64) ∧
+/-- Overflow-freedom predicate for a parallel-column 9x58-bit field schedule on inputs `a, b`:
+    1. Every pre-shifted operand `coeff * a[i]` and right operand `b[j]` fits in `uint64_t` (`< 2^64`).
+    2. Every 64x64->128 product term fits in `uint128_t` (`< 2^128`).
+    3. Every independent column sum `s0..s8` fits in `uint128_t` (`< 2^128`), so every
+       sub-sum in the balanced 2-way reduction tree also fits in `uint128_t`.
+    4. Every propagated column sum `s1'..s8'` and wrap accumulator `c0` fits in `uint128_t` (`< 2^128`).
+    5. Wrapped carry `c0 / B58`, `c1`, and final `o2'` fit in `uint64_t` (`< 2^64`). -/
+def feColsParNoOverflow (cols : List (List FeTerm)) (a b : Fe) : Prop :=
+  (∀ col ∈ cols, ∀ tm ∈ col,
+    tm.coeff * feLimb a tm.aIdx < B64 ∧
+    feLimb b tm.bIdx < B64 ∧
+    evalFeTerm a b tm < B128) ∧
   let raw := evalFeColsRaw cols a b
-  let t0 := raw.n0
-  let t1 := t0 / B58 + raw.n1
-  let t2 := t1 / B58 + raw.n2
-  let t3 := t2 / B58 + raw.n3
-  let t4 := t3 / B58 + raw.n4
-  let t5 := t4 / B58 + raw.n5
-  let t6 := t5 / B58 + raw.n6
-  let t7 := t6 / B58 + raw.n7
-  let t8 := t7 / B58 + raw.n8
-  let c0 := t8 / B57 + t0 % B58
-  let c1 := c0 / B58
-  t0 < B128 ∧ t1 < B128 ∧ t2 < B128 ∧ t3 < B128 ∧
-  t4 < B128 ∧ t5 < B128 ∧ t6 < B128 ∧ t7 < B128 ∧
-  t8 < B128 ∧ c0 < B128 ∧ c1 < B64 ∧ (t1 % B58) + c1 < B64
+  let s0 := raw.n0
+  let s1 := raw.n1
+  let s2 := raw.n2
+  let s3 := raw.n3
+  let s4 := raw.n4
+  let s5 := raw.n5
+  let s6 := raw.n6
+  let s7 := raw.n7
+  let s8 := raw.n8
+  let s1' := s1 + s0 / B58
+  let s2' := s2 + s1' / B58
+  let s3' := s3 + s2' / B58
+  let s4' := s4 + s3' / B58
+  let s5' := s5 + s4' / B58
+  let s6' := s6 + s5' / B58
+  let s7' := s7 + s6' / B58
+  let s8' := s8 + s7' / B58
+  let c0 := s8' / B57 + s0 % B58
+  let c1 := c0 / B58 + s1' % B58
+  let o2' := s2' % B58 + c1 / B58
+  s0 < B128 ∧ s1 < B128 ∧ s2 < B128 ∧ s3 < B128 ∧ s4 < B128 ∧
+  s5 < B128 ∧ s6 < B128 ∧ s7 < B128 ∧ s8 < B128 ∧
+  s1' < B128 ∧ s2' < B128 ∧ s3' < B128 ∧ s4' < B128 ∧
+  s5' < B128 ∧ s6' < B128 ∧ s7' < B128 ∧ s8' < B128 ∧
+  c0 < B128 ∧ c0 / B58 < B64 ∧ c1 < B64 ∧ o2' < B64
 
-/-- Core IR evaluator for field multiplication (assuming weakly bounded inputs). -/
-def evalFeMulCoreIR (a b : Fe) : Fe :=
+/-- Full parallel-column IR evaluator for `secp521r1_fe_mul` (no input `fe_normalize_weak`). -/
+def evalFeMulIR (a b : Fe) : Fe :=
   evalFeColsCarryWrap (evalFeColsRaw feMulColsIR a b)
 
-/-- Core IR evaluator for field squaring (assuming weakly bounded input). -/
-def evalFeSqrCoreIR (a : Fe) : Fe :=
-  evalFeColsCarryWrap (evalFeColsRaw feSqrColsIR a a)
-
-/-- Full IR evaluator for `secp521r1_fe_mul` (normalizes inputs weakly first, matching C). -/
-def evalFeMulIR (a b : Fe) : Fe :=
-  evalFeMulCoreIR (evalFeNormWeakIR a) (evalFeNormWeakIR b)
-
-/-- Full IR evaluator for `secp521r1_fe_sqr` (normalizes input weakly first, matching C). -/
+/-- Full parallel-column IR evaluator for `secp521r1_fe_sqr` (no input `fe_normalize_weak`). -/
 def evalFeSqrIR (a : Fe) : Fe :=
-  evalFeSqrCoreIR (evalFeNormWeakIR a)
+  evalFeColsCarryWrap (evalFeColsRaw feSqrColsIR a a)
 
 theorem evalFeColsRaw_mul_eq (a b : Fe) :
     evalFeColsRaw feMulColsIR a b = Field.feMulCols a b := by
-  simp only [evalFeColsRaw, feMulColsIR, evalFeTermList, evalFeTerm, feLimb, Field.feMulCols]
+  simp only [evalFeColsRaw, feMulColsIR, evalFeTermTree_eq_list, evalFeTermList, evalFeTerm,
+    feLimb, Field.feMulCols]
   congr 1 <;> grind
 
 theorem evalFeColsRaw_sqr_eq (a : Fe) :
     evalFeColsRaw feSqrColsIR a a = Field.feMulCols a a := by
   have hsym := feSqr_cols_eq_feMul_cols a
   rcases hsym with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
-  simp only [evalFeColsRaw, feSqrColsIR, evalFeTermList, evalFeTerm, feLimb, Field.feMulCols]
+  simp only [evalFeColsRaw, feSqrColsIR, evalFeTermTree_eq_list, evalFeTermList, evalFeTerm,
+    feLimb, Field.feMulCols]
   congr 1 <;> grind
 
 private theorem dm_eq_ir (x b : Nat) : x % b + (x / b) * b = x := by
@@ -315,122 +400,48 @@ theorem evalFeColsCarryWrap_mod (raw : Fe) :
   unfold evalFeColsCarryWrap
   have hex := carryChain_exact raw
   generalize carryChain raw = cc at hex ⊢
-  rcases cc with ⟨o, c⟩
+  rcases cc with ⟨o, w⟩
   dsimp only at hex ⊢
   have hwrap :
-      (Fe.mk ((c + o.n0) % B58) (o.n1 + (c + o.n0) / B58)
-        o.n2 o.n3 o.n4 o.n5 o.n6 o.n7 o.n8).toNat = o.toNat + c := by
+      (Fe.mk ((w + o.n0) % B58) (((w + o.n0) / B58 + o.n1) % B58)
+        (o.n2 + ((w + o.n0) / B58 + o.n1) / B58)
+        o.n3 o.n4 o.n5 o.n6 o.n7 o.n8).toNat = o.toNat + w := by
     unfold Fe.toNat B58
     dsimp only
-    have hdm := dm_eq_ir (c + o.n0) (2 ^ 58)
+    have hdm0 := dm_eq_ir (w + o.n0) (2 ^ 58)
+    have hdm1 := dm_eq_ir ((w + o.n0) / 2 ^ 58 + o.n1) (2 ^ 58)
     omega
-  rw [hwrap, ← hex, Nat.mul_comm c (2 ^ 521), mersenne_fold]
+  rw [hwrap, ← hex, Nat.mul_comm w (2 ^ 521), mersenne_fold]
 
-private theorem feMulCols_accum_bounds (a b : Fe) (ha : a.Bounded59) (hb : b.Bounded59) :
-    let cols := Field.feMulCols a b
-    let t0 := cols.n0
-    let t1 := t0 / B58 + cols.n1
-    let t2 := t1 / B58 + cols.n2
-    let t3 := t2 / B58 + cols.n3
-    let t4 := t3 / B58 + cols.n4
-    let t5 := t4 / B58 + cols.n5
-    let t6 := t5 / B58 + cols.n6
-    let t7 := t6 / B58 + cols.n7
-    let t8 := t7 / B58 + cols.n8
-    let c0 := t8 / B57 + t0 % B58
-    t0 < B128 ∧ t1 < B128 ∧ t2 < B128 ∧ t3 < B128 ∧
-    t4 < B128 ∧ t5 < B128 ∧ t6 < B128 ∧ t7 < B128 ∧
-    t8 < B128 ∧ c0 < B128 ∧ c0 / B58 < 2 ^ 11 := by
-  have hno := feMul_no_u128_overflow a b ha hb
-  have htight :
-      let cols := Field.feMulCols a b
-      let t0 := cols.n0
-      let t1 := t0 / B58 + cols.n1
-      let t2 := t1 / B58 + cols.n2
-      let t3 := t2 / B58 + cols.n3
-      let t4 := t3 / B58 + cols.n4
-      let t5 := t4 / B58 + cols.n5
-      let t6 := t5 / B58 + cols.n6
-      let t7 := t6 / B58 + cols.n7
-      let t8 := t7 / B58 + cols.n8
-      let c0 := t8 / B57 + t0 % B58
-      c0 / B58 < 2 ^ 11 := by
-    rcases ha with ⟨ha0, ha1, ha2, ha3, ha4, ha5, ha6, ha7, ha8⟩
-    rcases hb with ⟨hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, hb8⟩
-    have pm : ∀ x y : Nat, x < 2 ^ 59 → y < 2 ^ 59 → x * y < 2 ^ 118 := by
-      intro x y hx hy
-      calc x * y < 2 ^ 59 * 2 ^ 59 := Nat.mul_lt_mul_of_lt_of_lt hx hy
-        _ = 2 ^ 118 := by omega
-    have hb8' : b.n8 < 2 ^ 59 := by omega
-    have ha8' : a.n8 < 2 ^ 59 := by omega
-    have h00 := pm _ _ ha0 hb0; have h01 := pm _ _ ha0 hb1; have h02 := pm _ _ ha0 hb2
-    have h03 := pm _ _ ha0 hb3; have h04 := pm _ _ ha0 hb4; have h05 := pm _ _ ha0 hb5
-    have h06 := pm _ _ ha0 hb6; have h07 := pm _ _ ha0 hb7; have h08 := pm _ _ ha0 hb8'
-    have h10 := pm _ _ ha1 hb0; have h11 := pm _ _ ha1 hb1; have h12 := pm _ _ ha1 hb2
-    have h13 := pm _ _ ha1 hb3; have h14 := pm _ _ ha1 hb4; have h15 := pm _ _ ha1 hb5
-    have h16 := pm _ _ ha1 hb6; have h17 := pm _ _ ha1 hb7; have h18 := pm _ _ ha1 hb8'
-    have h20 := pm _ _ ha2 hb0; have h21 := pm _ _ ha2 hb1; have h22 := pm _ _ ha2 hb2
-    have h23 := pm _ _ ha2 hb3; have h24 := pm _ _ ha2 hb4; have h25 := pm _ _ ha2 hb5
-    have h26 := pm _ _ ha2 hb6; have h27 := pm _ _ ha2 hb7; have h28 := pm _ _ ha2 hb8'
-    have h30 := pm _ _ ha3 hb0; have h31 := pm _ _ ha3 hb1; have h32 := pm _ _ ha3 hb2
-    have h33 := pm _ _ ha3 hb3; have h34 := pm _ _ ha3 hb4; have h35 := pm _ _ ha3 hb5
-    have h36 := pm _ _ ha3 hb6; have h37 := pm _ _ ha3 hb7; have h38 := pm _ _ ha3 hb8'
-    have h40 := pm _ _ ha4 hb0; have h41 := pm _ _ ha4 hb1; have h42 := pm _ _ ha4 hb2
-    have h43 := pm _ _ ha4 hb3; have h44 := pm _ _ ha4 hb4; have h45 := pm _ _ ha4 hb5
-    have h46 := pm _ _ ha4 hb6; have h47 := pm _ _ ha4 hb7; have h48 := pm _ _ ha4 hb8'
-    have h50 := pm _ _ ha5 hb0; have h51 := pm _ _ ha5 hb1; have h52 := pm _ _ ha5 hb2
-    have h53 := pm _ _ ha5 hb3; have h54 := pm _ _ ha5 hb4; have h55 := pm _ _ ha5 hb5
-    have h56 := pm _ _ ha5 hb6; have h57 := pm _ _ ha5 hb7; have h58 := pm _ _ ha5 hb8'
-    have h60 := pm _ _ ha6 hb0; have h61 := pm _ _ ha6 hb1; have h62 := pm _ _ ha6 hb2
-    have h63 := pm _ _ ha6 hb3; have h64 := pm _ _ ha6 hb4; have h65 := pm _ _ ha6 hb5
-    have h66 := pm _ _ ha6 hb6; have h67 := pm _ _ ha6 hb7; have h68 := pm _ _ ha6 hb8'
-    have h70 := pm _ _ ha7 hb0; have h71 := pm _ _ ha7 hb1; have h72 := pm _ _ ha7 hb2
-    have h73 := pm _ _ ha7 hb3; have h74 := pm _ _ ha7 hb4; have h75 := pm _ _ ha7 hb5
-    have h76 := pm _ _ ha7 hb6; have h77 := pm _ _ ha7 hb7; have h78 := pm _ _ ha7 hb8'
-    have h80 := pm _ _ ha8' hb0; have h81 := pm _ _ ha8' hb1; have h82 := pm _ _ ha8' hb2
-    have h83 := pm _ _ ha8' hb3; have h84 := pm _ _ ha8' hb4; have h85 := pm _ _ ha8' hb5
-    have h86 := pm _ _ ha8' hb6; have h87 := pm _ _ ha8' hb7; have h88 := pm _ _ ha8' hb8'
-    dsimp only [Field.feMulCols, B58, B57]
-    generalize hc0 : a.n0*b.n0 + 2*(a.n1*b.n8 + a.n2*b.n7 + a.n3*b.n6 + a.n4*b.n5 + a.n5*b.n4 + a.n6*b.n3 + a.n7*b.n2 + a.n8*b.n1) = col0
-    generalize hc1 : a.n0*b.n1 + a.n1*b.n0 + 2*(a.n2*b.n8 + a.n3*b.n7 + a.n4*b.n6 + a.n5*b.n5 + a.n6*b.n4 + a.n7*b.n3 + a.n8*b.n2) = col1
-    generalize hc2 : a.n0*b.n2 + a.n1*b.n1 + a.n2*b.n0 + 2*(a.n3*b.n8 + a.n4*b.n7 + a.n5*b.n6 + a.n6*b.n5 + a.n7*b.n4 + a.n8*b.n3) = col2
-    generalize hc3 : a.n0*b.n3 + a.n1*b.n2 + a.n2*b.n1 + a.n3*b.n0 + 2*(a.n4*b.n8 + a.n5*b.n7 + a.n6*b.n6 + a.n7*b.n5 + a.n8*b.n4) = col3
-    generalize hc4 : a.n0*b.n4 + a.n1*b.n3 + a.n2*b.n2 + a.n3*b.n1 + a.n4*b.n0 + 2*(a.n5*b.n8 + a.n6*b.n7 + a.n7*b.n6 + a.n8*b.n5) = col4
-    generalize hc5 : a.n0*b.n5 + a.n1*b.n4 + a.n2*b.n3 + a.n3*b.n2 + a.n4*b.n1 + a.n5*b.n0 + 2*(a.n6*b.n8 + a.n7*b.n7 + a.n8*b.n6) = col5
-    generalize hc6 : a.n0*b.n6 + a.n1*b.n5 + a.n2*b.n4 + a.n3*b.n3 + a.n4*b.n2 + a.n5*b.n1 + a.n6*b.n0 + 2*(a.n7*b.n8 + a.n8*b.n7) = col6
-    generalize hc7 : a.n0*b.n7 + a.n1*b.n6 + a.n2*b.n5 + a.n3*b.n4 + a.n4*b.n3 + a.n5*b.n2 + a.n6*b.n1 + a.n7*b.n0 + 2*(a.n8*b.n8) = col7
-    generalize hc8 : a.n0*b.n8 + a.n1*b.n7 + a.n2*b.n6 + a.n3*b.n5 + a.n4*b.n4 + a.n5*b.n3 + a.n6*b.n2 + a.n7*b.n1 + a.n8*b.n0 = col8
-    have b0 : col0 < 2 ^ 123 := by omega
-    have b1 : col1 < 2 ^ 123 := by omega
-    have b2 : col2 < 2 ^ 123 := by omega
-    have b3 : col3 < 2 ^ 123 := by omega
-    have b4 : col4 < 2 ^ 123 := by omega
-    have b5 : col5 < 2 ^ 123 := by omega
-    have b6 : col6 < 2 ^ 123 := by omega
-    have b7 : col7 < 2 ^ 123 := by omega
-    have b8 : col8 < 2 ^ 123 := by omega
-    have step : ∀ s col : Nat, s < 2 ^ 124 → col < 2 ^ 123 → s / 2 ^ 58 + col < 2 ^ 124 := by
-      intro s col hs hcol; omega
-    have s0 : col0 < 2 ^ 124 := by omega
-    have s1 := step _ _ s0 b1
-    have s2 := step _ _ s1 b2
-    have s3 := step _ _ s2 b3
-    have s4 := step _ _ s3 b4
-    have s5 := step _ _ s4 b5
-    have s6 := step _ _ s5 b6
-    have s7 := step _ _ s6 b7
-    have s8 := step _ _ s7 b8
-    omega
-  unfold B128
-  exact ⟨hno.1, hno.2.1, hno.2.2.1, hno.2.2.2.1, hno.2.2.2.2.1,
-         hno.2.2.2.2.2.1, hno.2.2.2.2.2.2.1, hno.2.2.2.2.2.2.2.1,
-         hno.2.2.2.2.2.2.2.2.1, hno.2.2.2.2.2.2.2.2.2.1, htight⟩
-
-private theorem feLimb_lt_59_of_bounded59 {a : Fe} (ha : a.Bounded59) (i : Nat) :
-    feLimb a i < 2 ^ 59 := by
+private theorem feLimb_lt_of_limbsLt {a : Fe} {B : Nat} (hB : 0 < B)
+    (ha : FeLimbsLt a B) (i : Nat) : feLimb a i < B := by
   rcases ha with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
   unfold feLimb
   split <;> omega
+
+private theorem evalFeTerm_le_120 (a b : Fe)
+    (ha : FeLimbsLt a (2 ^ 60)) (hb : FeLimbsLt b (2 ^ 60)) (tm : FeTerm) :
+    evalFeTerm a b tm ≤ tm.coeff * 2 ^ 120 := by
+  have hai : feLimb a tm.aIdx < 2 ^ 60 := feLimb_lt_of_limbsLt (by omega) ha tm.aIdx
+  have hbj : feLimb b tm.bIdx < 2 ^ 60 := feLimb_lt_of_limbsLt (by omega) hb tm.bIdx
+  have hprod : feLimb a tm.aIdx * feLimb b tm.bIdx ≤ 2 ^ 120 := by
+    calc feLimb a tm.aIdx * feLimb b tm.bIdx
+        ≤ 2 ^ 60 * 2 ^ 60 := Nat.mul_le_mul (by omega) (by omega)
+      _ = 2 ^ 120 := by omega
+  unfold evalFeTerm
+  rw [Nat.mul_assoc]
+  exact Nat.mul_le_mul_left tm.coeff hprod
+
+private theorem evalFeTermTree_le_120 (a b : Fe)
+    (ha : FeLimbsLt a (2 ^ 60)) (hb : FeLimbsLt b (2 ^ 60)) (ts : List FeTerm) :
+    evalFeTermTree a b ts ≤ feColWeight ts * 2 ^ 120 := by
+  rw [evalFeTermTree_eq_list]
+  induction ts with
+  | nil => simp [evalFeTermList, feColWeight]
+  | cons tm ts ih =>
+      simp only [evalFeTermList, feColWeight, Nat.add_mul]
+      have ht := evalFeTerm_le_120 a b ha hb tm
+      omega
 
 private theorem feMulColsIR_coeff_le_4 :
     ∀ col ∈ feMulColsIR, ∀ tm ∈ col, tm.coeff ≤ 4 := by
@@ -440,162 +451,141 @@ private theorem feSqrColsIR_coeff_le_4 :
     ∀ col ∈ feSqrColsIR, ∀ tm ∈ col, tm.coeff ≤ 4 := by
   decide
 
-private theorem carryChain_c_eq (raw : Fe) :
-    (carryChain raw).2 =
-      ((((((((raw.n0 / B58 + raw.n1) / B58 + raw.n2) / B58 + raw.n3) / B58 + raw.n4) / B58
-        + raw.n5) / B58 + raw.n6) / B58 + raw.n7) / B58 + raw.n8) / B57 := by
-  unfold carryChain
+private theorem feMulColsIR_weight_le_17 :
+    ∀ col ∈ feMulColsIR, feColWeight col ≤ 17 := by
+  decide
+
+private theorem feSqrColsIR_weight_le_17 :
+    ∀ col ∈ feSqrColsIR, feColWeight col ≤ 17 := by
+  decide
+
+private theorem evalFeColsCarryWrap_bounds (raw : Fe)
+    (h0 : raw.n0 < 2 ^ 125) (h1 : raw.n1 < 2 ^ 125) (h2 : raw.n2 < 2 ^ 125)
+    (h3 : raw.n3 < 2 ^ 125) (h4 : raw.n4 < 2 ^ 125) (h5 : raw.n5 < 2 ^ 125)
+    (h6 : raw.n6 < 2 ^ 125) (h7 : raw.n7 < 2 ^ 125) (h8 : raw.n8 < 2 ^ 125) :
+    FeMulOut (evalFeColsCarryWrap raw) ∧
+    let s0 := raw.n0
+    let s1 := raw.n1
+    let s2 := raw.n2
+    let s3 := raw.n3
+    let s4 := raw.n4
+    let s5 := raw.n5
+    let s6 := raw.n6
+    let s7 := raw.n7
+    let s8 := raw.n8
+    let s1' := s1 + s0 / B58
+    let s2' := s2 + s1' / B58
+    let s3' := s3 + s2' / B58
+    let s4' := s4 + s3' / B58
+    let s5' := s5 + s4' / B58
+    let s6' := s6 + s5' / B58
+    let s7' := s7 + s6' / B58
+    let s8' := s8 + s7' / B58
+    let c0 := s8' / B57 + s0 % B58
+    let c1 := c0 / B58 + s1' % B58
+    let o2' := s2' % B58 + c1 / B58
+    s0 < B128 ∧ s1 < B128 ∧ s2 < B128 ∧ s3 < B128 ∧ s4 < B128 ∧
+    s5 < B128 ∧ s6 < B128 ∧ s7 < B128 ∧ s8 < B128 ∧
+    s1' < B128 ∧ s2' < B128 ∧ s3' < B128 ∧ s4' < B128 ∧
+    s5' < B128 ∧ s6' < B128 ∧ s7' < B128 ∧ s8' < B128 ∧
+    c0 < B128 ∧ c0 / B58 < B64 ∧ c1 < B64 ∧ o2' < B64 := by
+  unfold evalFeColsCarryWrap carryChain FeMulOut B58 B57 B64 B128
   dsimp only
-  have h1 : raw.n1 + raw.n0 / B58 = raw.n0 / B58 + raw.n1 := Nat.add_comm _ _
-  rw [h1]
-  generalize raw.n0 / B58 + raw.n1 = s1
-  have h2 : raw.n2 + s1 / B58 = s1 / B58 + raw.n2 := Nat.add_comm _ _
-  rw [h2]
-  generalize s1 / B58 + raw.n2 = s2
-  have h3 : raw.n3 + s2 / B58 = s2 / B58 + raw.n3 := Nat.add_comm _ _
-  rw [h3]
-  generalize s2 / B58 + raw.n3 = s3
-  have h4 : raw.n4 + s3 / B58 = s3 / B58 + raw.n4 := Nat.add_comm _ _
-  rw [h4]
-  generalize s3 / B58 + raw.n4 = s4
-  have h5 : raw.n5 + s4 / B58 = s4 / B58 + raw.n5 := Nat.add_comm _ _
-  rw [h5]
-  generalize s4 / B58 + raw.n5 = s5
-  have h6 : raw.n6 + s5 / B58 = s5 / B58 + raw.n6 := Nat.add_comm _ _
-  rw [h6]
-  generalize s5 / B58 + raw.n6 = s6
-  have h7 : raw.n7 + s6 / B58 = s6 / B58 + raw.n7 := Nat.add_comm _ _
-  rw [h7]
-  generalize s6 / B58 + raw.n7 = s7
-  have h8 : raw.n8 + s7 / B58 = s7 / B58 + raw.n8 := Nat.add_comm _ _
-  rw [h8]
+  generalize hs1 : raw.n1 + raw.n0 / 2 ^ 58 = s1'
+  generalize hs2 : raw.n2 + s1' / 2 ^ 58 = s2'
+  generalize hs3 : raw.n3 + s2' / 2 ^ 58 = s3'
+  generalize hs4 : raw.n4 + s3' / 2 ^ 58 = s4'
+  generalize hs5 : raw.n5 + s4' / 2 ^ 58 = s5'
+  generalize hs6 : raw.n6 + s5' / 2 ^ 58 = s6'
+  generalize hs7 : raw.n7 + s6' / 2 ^ 58 = s7'
+  generalize hs8 : raw.n8 + s7' / 2 ^ 58 = s8'
+  generalize hc0 : s8' / 2 ^ 57 + raw.n0 % 2 ^ 58 = c0
+  generalize hc1 : c0 / 2 ^ 58 + s1' % 2 ^ 58 = c1
+  have b1 : s1' < 2 ^ 126 := by omega
+  have b2 : s2' < 2 ^ 126 := by omega
+  have b3 : s3' < 2 ^ 126 := by omega
+  have b4 : s4' < 2 ^ 126 := by omega
+  have b5 : s5' < 2 ^ 126 := by omega
+  have b6 : s6' < 2 ^ 126 := by omega
+  have b7 : s7' < 2 ^ 126 := by omega
+  have b8 : s8' < 2 ^ 126 := by omega
+  have bc0 : c0 < 2 ^ 70 := by omega
+  have bc1 : c1 < 2 ^ 58 + 2 ^ 12 := by omega
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩⟩
 
-/-- Core theorem: `evalFeMulCoreIR` is exact mod `P`, produces `WeakNorm`, and has zero
-    64-bit/128-bit overflow for all `Bounded59` inputs. -/
-theorem feMulCoreIR_correct (a b : Fe) (ha : a.Bounded59) (hb : b.Bounded59) :
-    (evalFeMulCoreIR a b).toNat % P = (a.toNat * b.toNat) % P ∧
-    (evalFeMulCoreIR a b).WeakNorm ∧
-    feColsNoOverflow feMulColsIR a b := by
-  have hraw := evalFeColsRaw_mul_eq a b
-  have hacc := feMulCols_accum_bounds a b ha hb
-  have hmod : (evalFeMulCoreIR a b).toNat % P = (a.toNat * b.toNat) % P := by
-    unfold evalFeMulCoreIR
-    rw [evalFeColsCarryWrap_mod, hraw, feMulCols_mod]
-  have hwn : (evalFeMulCoreIR a b).WeakNorm := by
-    unfold evalFeMulCoreIR evalFeColsCarryWrap
-    rw [hraw]
-    have hcb := carryChain_bounds (Field.feMulCols a b)
-    have hcc := carryChain_c_eq (Field.feMulCols a b)
-    have hc_lt : ((carryChain (Field.feMulCols a b)).2 + (carryChain (Field.feMulCols a b)).1.n0) / B58 < 2 ^ 11 := by
-      have hn0 : (carryChain (Field.feMulCols a b)).1.n0 = (Field.feMulCols a b).n0 % B58 := rfl
-      rw [hcc, hn0]
-      exact hacc.2.2.2.2.2.2.2.2.2.2
-    unfold Fe.WeakNorm B58 B57 at *
-    dsimp only at *
-    omega
-  have hno : feColsNoOverflow feMulColsIR a b := by
-    unfold feColsNoOverflow
-    refine ⟨?_, ?_⟩
-    · intro col hcol tm htm
-      have hc := feMulColsIR_coeff_le_4 col hcol tm htm
-      have hal := feLimb_lt_59_of_bounded59 ha tm.aIdx
-      have hbl := feLimb_lt_59_of_bounded59 hb tm.bIdx
-      have hmul_lt : tm.coeff * feLimb a tm.aIdx < 2 ^ 64 :=
-        calc tm.coeff * feLimb a tm.aIdx
-            ≤ 4 * feLimb a tm.aIdx := Nat.mul_le_mul_right _ hc
-          _ < 2 ^ 64 := by omega
-      unfold B64
-      exact ⟨hmul_lt, by omega⟩
-    · rw [hraw]
-      dsimp only at hacc ⊢
-      unfold B58 B64 B128 at *
-      refine ⟨hacc.1, hacc.2.1, hacc.2.2.1, hacc.2.2.2.1, hacc.2.2.2.2.1,
-              hacc.2.2.2.2.2.1, hacc.2.2.2.2.2.2.1, hacc.2.2.2.2.2.2.2.1,
-              hacc.2.2.2.2.2.2.2.2.1, hacc.2.2.2.2.2.2.2.2.2.1, by omega, by omega⟩
-  exact ⟨hmod, hwn, hno⟩
+private theorem feColsPar_bounds_and_noOverflow
+    (cols : List (List FeTerm)) (a b : Fe)
+    (ha : FeLimbsLt a (2 ^ 60)) (hb : FeLimbsLt b (2 ^ 60))
+    (hlen : cols.length = 9)
+    (hcoeff : ∀ col ∈ cols, ∀ tm ∈ col, tm.coeff ≤ 4)
+    (hweight : ∀ col ∈ cols, feColWeight col ≤ 17) :
+    FeMulOut (evalFeColsCarryWrap (evalFeColsRaw cols a b)) ∧
+    feColsParNoOverflow cols a b := by
+  have hterms : ∀ col ∈ cols, ∀ tm ∈ col,
+      tm.coeff * feLimb a tm.aIdx < B64 ∧
+      feLimb b tm.bIdx < B64 ∧
+      evalFeTerm a b tm < B128 := by
+    intro col hcol tm htm
+    have hc := hcoeff col hcol tm htm
+    have hal := feLimb_lt_of_limbsLt (by omega) ha tm.aIdx
+    have hbl := feLimb_lt_of_limbsLt (by omega) hb tm.bIdx
+    have hmul_lt : tm.coeff * feLimb a tm.aIdx < 2 ^ 64 :=
+      calc tm.coeff * feLimb a tm.aIdx
+          ≤ 4 * feLimb a tm.aIdx := Nat.mul_le_mul_right _ hc
+        _ < 2 ^ 64 := by omega
+    have hprod_lt : evalFeTerm a b tm < 2 ^ 128 :=
+      calc evalFeTerm a b tm
+          ≤ tm.coeff * 2 ^ 120 := evalFeTerm_le_120 a b ha hb tm
+        _ ≤ 4 * 2 ^ 120 := Nat.mul_le_mul_right _ hc
+        _ < 2 ^ 128 := by omega
+    unfold B64 B128
+    exact ⟨hmul_lt, by omega, hprod_lt⟩
+  have hcol_lt : ∀ col ∈ cols, evalFeTermTree a b col < 2 ^ 125 := by
+    intro col hcol
+    have hw := hweight col hcol
+    calc evalFeTermTree a b col
+        ≤ feColWeight col * 2 ^ 120 := evalFeTermTree_le_120 a b ha hb col
+      _ ≤ 17 * 2 ^ 120 := Nat.mul_le_mul_right _ hw
+      _ < 2 ^ 125 := by omega
+  rcases cols with _ | ⟨c0, _ | ⟨c1, _ | ⟨c2, _ | ⟨c3, _ | ⟨c4, _ | ⟨c5, _ | ⟨c6, _ | ⟨c7, _ | ⟨c8, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp only [List.length_nil, List.length_cons] at hlen <;> try omega
+  have hraw := evalFeColsCarryWrap_bounds (evalFeColsRaw [c0, c1, c2, c3, c4, c5, c6, c7, c8] a b)
+    (hcol_lt c0 (by simp)) (hcol_lt c1 (by simp)) (hcol_lt c2 (by simp))
+    (hcol_lt c3 (by simp)) (hcol_lt c4 (by simp)) (hcol_lt c5 (by simp))
+    (hcol_lt c6 (by simp)) (hcol_lt c7 (by simp)) (hcol_lt c8 (by simp))
+  exact ⟨hraw.1, hterms, hraw.2⟩
 
-/-- Core theorem: `evalFeSqrCoreIR` is exact mod `P`, produces `WeakNorm`, and has zero
-    64-bit/128-bit overflow for all `Bounded59` inputs. -/
-theorem feSqrCoreIR_correct (a : Fe) (ha : a.Bounded59) :
-    (evalFeSqrCoreIR a).toNat % P = (a.toNat * a.toNat) % P ∧
-    (evalFeSqrCoreIR a).WeakNorm ∧
-    feColsNoOverflow feSqrColsIR a a := by
-  have hraw := evalFeColsRaw_sqr_eq a
-  have hmul := feMulCoreIR_correct a a ha ha
-  have heq : evalFeSqrCoreIR a = evalFeMulCoreIR a a := by
-    unfold evalFeSqrCoreIR evalFeMulCoreIR
-    rw [hraw, evalFeColsRaw_mul_eq]
-  have hacc := feMulCols_accum_bounds a a ha ha
-  have hno : feColsNoOverflow feSqrColsIR a a := by
-    unfold feColsNoOverflow
-    refine ⟨?_, ?_⟩
-    · intro col hcol tm htm
-      have hc := feSqrColsIR_coeff_le_4 col hcol tm htm
-      have hal := feLimb_lt_59_of_bounded59 ha tm.aIdx
-      have hbl := feLimb_lt_59_of_bounded59 ha tm.bIdx
-      have hmul_lt : tm.coeff * feLimb a tm.aIdx < 2 ^ 64 :=
-        calc tm.coeff * feLimb a tm.aIdx
-            ≤ 4 * feLimb a tm.aIdx := Nat.mul_le_mul_right _ hc
-          _ < 2 ^ 64 := by omega
-      unfold B64
-      exact ⟨hmul_lt, by omega⟩
-    · rw [hraw]
-      dsimp only at hacc ⊢
-      unfold B58 B64 B128 at *
-      refine ⟨hacc.1, hacc.2.1, hacc.2.2.1, hacc.2.2.2.1, hacc.2.2.2.2.1,
-              hacc.2.2.2.2.2.1, hacc.2.2.2.2.2.2.1, hacc.2.2.2.2.2.2.2.1,
-              hacc.2.2.2.2.2.2.2.2.1, hacc.2.2.2.2.2.2.2.2.2.1, by omega, by omega⟩
-  rw [heq]
-  exact ⟨hmul.1, hmul.2.1, hno⟩
-
-/-- Full theorem for `secp521r1_fe_mul` on any inputs with limbs `< 2^62`:
-    exact mod `P`, `WeakNorm` output, and zero overflow in both input normalization and multiply. -/
-theorem feMulIR_correct_u62 (a b : Fe) (ha : FeLimbsLt a (2 ^ 62)) (hb : FeLimbsLt b (2 ^ 62)) :
+/-- Flagship theorem: `evalFeMulIR` on any inputs with limbs `< 2^60` is exact mod `P`,
+    produces tight `FeMulOut` bounds, and has zero 64-bit/128-bit overflow throughout. -/
+theorem feMulIR_correct (a b : Fe) (ha : FeLimbsLt a (2 ^ 60)) (hb : FeLimbsLt b (2 ^ 60)) :
     (evalFeMulIR a b).toNat % P = (a.toNat * b.toNat) % P ∧
-    (evalFeMulIR a b).WeakNorm ∧
-    feCarryScheduleNoU64Overflow feNormWeakSchedule a ∧
-    feCarryScheduleNoU64Overflow feNormWeakSchedule b ∧
-    feColsNoOverflow feMulColsIR (evalFeNormWeakIR a) (evalFeNormWeakIR b) := by
-  have hna := feNormWeakIR_correct a ha
-  have hnb := feNormWeakIR_correct b hb
-  have hcore := feMulCoreIR_correct (evalFeNormWeakIR a) (evalFeNormWeakIR b)
-    hna.2.1.toBounded59 hnb.2.1.toBounded59
+    FeMulOut (evalFeMulIR a b) ∧
+    feColsParNoOverflow feMulColsIR a b := by
   have hmod : (evalFeMulIR a b).toNat % P = (a.toNat * b.toNat) % P := by
     unfold evalFeMulIR
-    rw [hcore.1, Nat.mul_mod, hna.1, hnb.1, ← Nat.mul_mod]
-  exact ⟨hmod, hcore.2.1, hna.2.2, hnb.2.2, hcore.2.2⟩
+    rw [evalFeColsCarryWrap_mod, evalFeColsRaw_mul_eq, feMulCols_mod]
+  have hpar := feColsPar_bounds_and_noOverflow feMulColsIR a b ha hb
+    (by decide) feMulColsIR_coeff_le_4 feMulColsIR_weight_le_17
+  exact ⟨hmod, hpar.1, hpar.2⟩
 
-/-- Flagship theorem: `evalFeMulIR` on `WeakNorm` inputs is exact mod `P`, `WeakNorm`,
-    and overflow-free. -/
-theorem feMulIR_correct (a b : Fe) (ha : a.WeakNorm) (hb : b.WeakNorm) :
-    (evalFeMulIR a b).toNat % P = (a.toNat * b.toNat) % P ∧
-    (evalFeMulIR a b).WeakNorm ∧
-    feColsNoOverflow feMulColsIR (evalFeNormWeakIR a) (evalFeNormWeakIR b) := by
-  have h := feMulIR_correct_u62 a b (feWeakNorm_toLimbsLt62 ha) (feWeakNorm_toLimbsLt62 hb)
-  exact ⟨h.1, h.2.1, h.2.2.2.2⟩
-
-/-- Full theorem for `secp521r1_fe_sqr` on any input with limbs `< 2^62`:
-    exact mod `P`, `WeakNorm` output, and zero overflow in both input normalization and squaring. -/
-theorem feSqrIR_correct_u62 (a : Fe) (ha : FeLimbsLt a (2 ^ 62)) :
+/-- Flagship theorem: `evalFeSqrIR` on any input with limbs `< 2^60` is exact mod `P`,
+    produces tight `FeMulOut` bounds, and has zero 64-bit/128-bit overflow throughout. -/
+theorem feSqrIR_correct (a : Fe) (ha : FeLimbsLt a (2 ^ 60)) :
     (evalFeSqrIR a).toNat % P = (a.toNat * a.toNat) % P ∧
-    (evalFeSqrIR a).WeakNorm ∧
-    feCarryScheduleNoU64Overflow feNormWeakSchedule a ∧
-    feColsNoOverflow feSqrColsIR (evalFeNormWeakIR a) (evalFeNormWeakIR a) := by
-  have hna := feNormWeakIR_correct a ha
-  have hcore := feSqrCoreIR_correct (evalFeNormWeakIR a) hna.2.1.toBounded59
+    FeMulOut (evalFeSqrIR a) ∧
+    feColsParNoOverflow feSqrColsIR a a := by
   have hmod : (evalFeSqrIR a).toNat % P = (a.toNat * a.toNat) % P := by
     unfold evalFeSqrIR
-    rw [hcore.1, Nat.mul_mod, hna.1, ← Nat.mul_mod]
-  exact ⟨hmod, hcore.2.1, hna.2.2, hcore.2.2⟩
-
-/-- Flagship theorem: `evalFeSqrIR` on `WeakNorm` inputs is exact mod `P`, `WeakNorm`,
-    and overflow-free. -/
-theorem feSqrIR_correct (a : Fe) (ha : a.WeakNorm) :
-    (evalFeSqrIR a).toNat % P = (a.toNat * a.toNat) % P ∧
-    (evalFeSqrIR a).WeakNorm ∧
-    feColsNoOverflow feSqrColsIR (evalFeNormWeakIR a) (evalFeNormWeakIR a) := by
-  have h := feSqrIR_correct_u62 a (feWeakNorm_toLimbsLt62 ha)
-  exact ⟨h.1, h.2.1, h.2.2.2⟩
+    rw [evalFeColsCarryWrap_mod, evalFeColsRaw_sqr_eq, feMulCols_mod]
+  have hpar := feColsPar_bounds_and_noOverflow feSqrColsIR a a ha ha
+    (by decide) feSqrColsIR_coeff_le_4 feSqrColsIR_weight_le_17
+  exact ⟨hmod, hpar.1, hpar.2⟩
 
 /-! ============================================================================
     Part 2: Verified 9x64-bit Comba Scalar Arithmetic IR (mod N)
@@ -1700,83 +1690,92 @@ private def emitFeShiftInits (cols : List (List FeTerm)) (coeff shift : Nat) : S
     let assigns := idxs.map fun i => s!"{feShiftVarName i coeff} = a{i} << {shift};"
     s!"    {String.intercalate " " assigns}\n"
 
-private def emitFeColTermsC (bPrefix : String) (colIdx : Nat) (terms : List FeTerm) : String :=
-  let rec go (first : Bool) : List FeTerm → String
-    | [] => ""
-    | tm :: rest =>
-        let lhs := feShiftVarName tm.aIdx tm.coeff
-        let rhs := s!"{bPrefix}{tm.bIdx}"
-        let line :=
-          if first && colIdx == 0 then
-            s!"    t = secp521r1_u128_mul({lhs}, {rhs});\n"
-          else
-            s!"    t = secp521r1_u128_add(t, secp521r1_u128_mul({lhs}, {rhs}));\n"
-        line ++ go false rest
-  let bits := if colIdx == 8 then 57 else 58
-  s!"    /* Column {colIdx} */\n" ++
-  go true terms ++
-  s!"    out[{colIdx}] = secp521r1_u128_lo(t) & {maskMacro bits};\n" ++
-  s!"    t = secp521r1_u128_rshift(t, {bits});\n\n"
+private def emitBalancedSumC : List String → String
+  | [] => "secp521r1_u128_from_u64(0)"
+  | [x] => x
+  | [x, y] => s!"secp521r1_u128_add({x}, {y})"
+  | [x, y, z] => s!"secp521r1_u128_add(secp521r1_u128_add({x}, {y}), {z})"
+  | x0 :: x1 :: x2 :: x3 :: rest =>
+      let xs := x0 :: x1 :: x2 :: x3 :: rest
+      let mid := xs.length / 2
+      s!"secp521r1_u128_add({emitBalancedSumC (xs.take mid)}, {emitBalancedSumC (xs.drop mid)})"
+termination_by xs => xs.length
+decreasing_by
+  all_goals simp only [List.length_take, List.length_drop, List.length_cons]; omega
 
-private def emitFeColsC (cols : List (List FeTerm)) (bPrefix : String) : String :=
+private def emitFeTermProdC (bPrefix : String) (tm : FeTerm) : String :=
+  s!"secp521r1_u128_mul({feShiftVarName tm.aIdx tm.coeff}, {bPrefix}{tm.bIdx})"
+
+private def emitFeParColC (bPrefix : String) (colIdx : Nat) (terms : List FeTerm) : String :=
+  let prods := terms.map (emitFeTermProdC bPrefix)
+  s!"    s{colIdx} = {emitBalancedSumC prods};\n"
+
+private def emitFeParColsC (cols : List (List FeTerm)) (bPrefix : String) : String :=
   let rec go (k : Nat) : List (List FeTerm) → String
     | [] => ""
-    | c :: cs => emitFeColTermsC bPrefix k c ++ go (k + 1) cs
+    | c :: cs => emitFeParColC bPrefix k c ++ go (k + 1) cs
   go 0 cols
 
-/-- Emit `secp521r1_fe_mul` directly from `feMulColsIR`. -/
+private def emitFeCarryWrapTailC : String :=
+  "    o0 = secp521r1_u128_lo(s0) & SECP521R1_FE_MASK58;\n" ++
+  "    s1 = secp521r1_u128_add(s1, secp521r1_u128_rshift(s0, 58));\n" ++
+  "    o1 = secp521r1_u128_lo(s1) & SECP521R1_FE_MASK58;\n" ++
+  "    s2 = secp521r1_u128_add(s2, secp521r1_u128_rshift(s1, 58));\n" ++
+  "    o2 = secp521r1_u128_lo(s2) & SECP521R1_FE_MASK58;\n" ++
+  "    s3 = secp521r1_u128_add(s3, secp521r1_u128_rshift(s2, 58));\n" ++
+  "    o3 = secp521r1_u128_lo(s3) & SECP521R1_FE_MASK58;\n" ++
+  "    s4 = secp521r1_u128_add(s4, secp521r1_u128_rshift(s3, 58));\n" ++
+  "    o4 = secp521r1_u128_lo(s4) & SECP521R1_FE_MASK58;\n" ++
+  "    s5 = secp521r1_u128_add(s5, secp521r1_u128_rshift(s4, 58));\n" ++
+  "    o5 = secp521r1_u128_lo(s5) & SECP521R1_FE_MASK58;\n" ++
+  "    s6 = secp521r1_u128_add(s6, secp521r1_u128_rshift(s5, 58));\n" ++
+  "    o6 = secp521r1_u128_lo(s6) & SECP521R1_FE_MASK58;\n" ++
+  "    s7 = secp521r1_u128_add(s7, secp521r1_u128_rshift(s6, 58));\n" ++
+  "    o7 = secp521r1_u128_lo(s7) & SECP521R1_FE_MASK58;\n" ++
+  "    s8 = secp521r1_u128_add(s8, secp521r1_u128_rshift(s7, 58));\n" ++
+  "    o8 = secp521r1_u128_lo(s8) & SECP521R1_FE_MASK57;\n\n" ++
+  "    c0 = secp521r1_u128_add_u64(secp521r1_u128_rshift(s8, 57), o0);\n" ++
+  "    o0 = secp521r1_u128_lo(c0) & SECP521R1_FE_MASK58;\n" ++
+  "    c1 = secp521r1_u128_lo(secp521r1_u128_rshift(c0, 58)) + o1;\n" ++
+  "    o1 = c1 & SECP521R1_FE_MASK58;\n" ++
+  "    o2 += (c1 >> 58);\n\n" ++
+  "    r->n[0] = o0; r->n[1] = o1; r->n[2] = o2;\n" ++
+  "    r->n[3] = o3; r->n[4] = o4; r->n[5] = o5;\n" ++
+  "    r->n[6] = o6; r->n[7] = o7; r->n[8] = o8;\n"
+
+/-- Emit `secp521r1_fe_mul` directly from `feMulColsIR` with 9 parallel accumulators. -/
 def emitFeMulC : String :=
   "static void secp521r1_fe_mul(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b) {\n" ++
-  "    secp521r1_fe ta = *a;\n" ++
-  "    secp521r1_fe tb = *b;\n" ++
-  "    uint64_t a0, a1, a2, a3, a4, a5, a6, a7, a8;\n" ++
-  "    uint64_t b0, b1, b2, b3, b4, b5, b6, b7, b8;\n" ++
+  "    uint64_t a0 = a->n[0], a1 = a->n[1], a2 = a->n[2];\n" ++
+  "    uint64_t a3 = a->n[3], a4 = a->n[4], a5 = a->n[5];\n" ++
+  "    uint64_t a6 = a->n[6], a7 = a->n[7], a8 = a->n[8];\n" ++
+  "    uint64_t b0 = b->n[0], b1 = b->n[1], b2 = b->n[2];\n" ++
+  "    uint64_t b3 = b->n[3], b4 = b->n[4], b5 = b->n[5];\n" ++
+  "    uint64_t b6 = b->n[6], b7 = b->n[7], b8 = b->n[8];\n" ++
   emitFeShiftDecls feMulColsIR 2 ++
   emitFeShiftDecls feMulColsIR 4 ++
-  "    secp521r1_uint128 t, c0;\n" ++
-  "    uint64_t out[9];\n" ++
-  "    uint64_t c1;\n\n" ++
-  "    secp521r1_fe_normalize_weak(&ta);\n" ++
-  "    secp521r1_fe_normalize_weak(&tb);\n\n" ++
-  "    a0 = ta.n[0]; a1 = ta.n[1]; a2 = ta.n[2]; a3 = ta.n[3]; a4 = ta.n[4];\n" ++
-  "    a5 = ta.n[5]; a6 = ta.n[6]; a7 = ta.n[7]; a8 = ta.n[8];\n" ++
-  "    b0 = tb.n[0]; b1 = tb.n[1]; b2 = tb.n[2]; b3 = tb.n[3]; b4 = tb.n[4];\n" ++
-  "    b5 = tb.n[5]; b6 = tb.n[6]; b7 = tb.n[7]; b8 = tb.n[8];\n\n" ++
+  "    secp521r1_uint128 s0, s1, s2, s3, s4, s5, s6, s7, s8, c0;\n" ++
+  "    uint64_t o0, o1, o2, o3, o4, o5, o6, o7, o8, c1;\n\n" ++
   emitFeShiftInits feMulColsIR 2 1 ++
   emitFeShiftInits feMulColsIR 4 2 ++ "\n" ++
-  emitFeColsC feMulColsIR "b" ++
-  "    c0 = secp521r1_u128_add_u64(t, out[0]);\n" ++
-  "    out[0] = secp521r1_u128_lo(c0) & SECP521R1_FE_MASK58;\n" ++
-  "    c1 = secp521r1_u128_lo(secp521r1_u128_rshift(c0, 58));\n" ++
-  "    out[1] += c1;\n\n" ++
-  "    r->n[0] = out[0]; r->n[1] = out[1]; r->n[2] = out[2];\n" ++
-  "    r->n[3] = out[3]; r->n[4] = out[4]; r->n[5] = out[5];\n" ++
-  "    r->n[6] = out[6]; r->n[7] = out[7]; r->n[8] = out[8];\n" ++
+  emitFeParColsC feMulColsIR "b" ++ "\n" ++
+  emitFeCarryWrapTailC ++
   "}\n"
 
-/-- Emit `secp521r1_fe_sqr` directly from `feSqrColsIR`. -/
+/-- Emit `secp521r1_fe_sqr` directly from `feSqrColsIR` with 9 parallel accumulators. -/
 def emitFeSqrC : String :=
   "static void secp521r1_fe_sqr(secp521r1_fe *r, const secp521r1_fe *a) {\n" ++
-  "    secp521r1_fe ta = *a;\n" ++
-  "    uint64_t a0, a1, a2, a3, a4, a5, a6, a7, a8;\n" ++
+  "    uint64_t a0 = a->n[0], a1 = a->n[1], a2 = a->n[2];\n" ++
+  "    uint64_t a3 = a->n[3], a4 = a->n[4], a5 = a->n[5];\n" ++
+  "    uint64_t a6 = a->n[6], a7 = a->n[7], a8 = a->n[8];\n" ++
   emitFeShiftDecls feSqrColsIR 2 ++
   emitFeShiftDecls feSqrColsIR 4 ++
-  "    secp521r1_uint128 t, c0;\n" ++
-  "    uint64_t out[9];\n" ++
-  "    uint64_t c1;\n\n" ++
-  "    secp521r1_fe_normalize_weak(&ta);\n\n" ++
-  "    a0 = ta.n[0]; a1 = ta.n[1]; a2 = ta.n[2]; a3 = ta.n[3]; a4 = ta.n[4];\n" ++
-  "    a5 = ta.n[5]; a6 = ta.n[6]; a7 = ta.n[7]; a8 = ta.n[8];\n\n" ++
+  "    secp521r1_uint128 s0, s1, s2, s3, s4, s5, s6, s7, s8, c0;\n" ++
+  "    uint64_t o0, o1, o2, o3, o4, o5, o6, o7, o8, c1;\n\n" ++
   emitFeShiftInits feSqrColsIR 2 1 ++
   emitFeShiftInits feSqrColsIR 4 2 ++ "\n" ++
-  emitFeColsC feSqrColsIR "a" ++
-  "    c0 = secp521r1_u128_add_u64(t, out[0]);\n" ++
-  "    out[0] = secp521r1_u128_lo(c0) & SECP521R1_FE_MASK58;\n" ++
-  "    c1 = secp521r1_u128_lo(secp521r1_u128_rshift(c0, 58));\n" ++
-  "    out[1] += c1;\n\n" ++
-  "    r->n[0] = out[0]; r->n[1] = out[1]; r->n[2] = out[2];\n" ++
-  "    r->n[3] = out[3]; r->n[4] = out[4]; r->n[5] = out[5];\n" ++
-  "    r->n[6] = out[6]; r->n[7] = out[7]; r->n[8] = out[8];\n" ++
+  emitFeParColsC feSqrColsIR "a" ++ "\n" ++
+  emitFeCarryWrapTailC ++
   "}\n"
 
 /-- Emit all verified field arithmetic C99 functions. -/

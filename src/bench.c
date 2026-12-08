@@ -66,7 +66,7 @@ int main(void) {
     if (!secp521r1_ecdsa_sign(ctx, &esig, msg64, sk, NULL, NULL)) return 1;
 
     /* Warm up CPU frequency scaling before timing the first benchmark. */
-    for (i = 0; i < 64; i++) {
+    for (i = 0; i < 256; i++) {
         secp521r1_pubkey tmp;
         if (!secp521r1_ec_pubkey_create(ctx, &tmp, sk)) return 1;
     }
