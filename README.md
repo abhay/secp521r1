@@ -25,6 +25,8 @@ The Lean 4 package in `proofs/` depends only on standard Lean 4 core. It compile
 - `proofs/Secp521r1Proofs/SWU.lean`: universal `∀ u` soundness (`swuMap_onCurve`) and preimage completeness (`swuMap_preimage_complete`) for RFC 9380 Simplified SWU over P-521 with $Z = -4$.
 - `proofs/Secp521r1Proofs/DER.lean`: canonical ASN.1 DER encode/decode for P-521 ECDSA signatures (both short-form `< 128` and long-form `0x81 <len>` SEQUENCE lengths), with universal length bounds (`8..139`), roundtrip (`derDecode_derEncode`), and non-malleability (`derEncode_derDecode`).
 - `proofs/Secp521r1Proofs/Hash.lean`: pure Lean 4 SHA-512, tagged SHA-512, HMAC-SHA-512, and RFC 6979 P-521 deterministic nonce generation, with length/range proofs and kernel-checked NIST FIPS 180-4, RFC 4231, and RFC 6979 Appendix A.2.7 vectors.
+- `proofs/Secp521r1Proofs/BIP32.lean`: BIP-32-analog HD key derivation over P-521 using 67-byte compressed pubkeys and wide-output HMAC-SHA-512 tweaks (128 bytes mod $n$, 64-byte chain codes), proving length/range bounds, hardened rejection on public CKD, shared normal derivation between `ckdPriv` and `ckdPub`, and additive homomorphism over $\mathbb{Z}_n$.
+- `proofs/Secp521r1Proofs/P2MR.lean`: BIP-360-analog Pay-to-Merkle-Root script trees, keyless control blocks, and the P-521 quantum Tripwire state machine. Proves 32-byte tagged-hash branch commutativity, Merkle proof completeness, control-block roundtrips, NUMS `P_TRIPWIRE` curve membership via SWU, monotone ECC-leaf disabling after trigger + delay, and unconditional PQC-leaf spendability (`p2mr_no_confiscation`).
 - `proofs/Secp521r1Proofs/Protocols.lean`: algebraic completeness over $\mathbb{Z}_n$ for ECDSA sign/verify, ECDSA key recovery, strict DER length bounds, ECDH commutativity, x-only tweaking, Schnorr sign/verify, MuSig2 plain and x-only tweak chains plus partial sign/verify and Schnorr aggregation equivalence, and Silent Payments shared-secret symmetry and labeled scanning.
 - `proofs/Main.lean`: executable stdin/stdout reference oracle (`secp521r1_spec`) for differential testing against future implementations.
 
@@ -50,11 +52,11 @@ printf 'pubkey 00000000000000000000000000000000000000000000000000000000000000000
   | proofs/.lake/build/bin/secp521r1_spec
 ```
 
-Supported oracle commands: `pubkey`, `ecdh`, `tweak_add`, `tweak_mul`, `rcb_add`, `rcb_add_mixed`, `xonly_tweak_add`, `ecdsa_sign`, `ecdsa_verify`, `ecdsa_recover`, `schnorr_verify`, `ellswift_decode`, `fe_mul`, `scalar_reduce1042`, `sha512`, `tagged_sha512`, `hmac_sha512`, `rfc6979_k`, `der_encode`, and `der_decode`.
+Supported oracle commands: `pubkey`, `ecdh`, `tweak_add`, `tweak_mul`, `rcb_add`, `rcb_add_mixed`, `xonly_tweak_add`, `ecdsa_sign`, `ecdsa_verify`, `ecdsa_recover`, `schnorr_verify`, `ellswift_decode`, `fe_mul`, `scalar_reduce1042`, `sha512`, `tagged_sha512`, `hmac_sha512`, `rfc6979_k`, `der_encode`, `der_decode`, `bip32_master`, `bip32_ckd_priv`, `bip32_ckd_pub`, `p2mr_leaf_hash`, and `p2mr_branch_hash`.
 
 ## What's Next
 
-1. **Formalize the Bitcoin Cryptography Upgrade stack**: BIP-32/xpub homomorphic derivation over P-521 (HMAC-SHA-512), SHRINCS (FIPS 205 stateless fallback plus stateful path and index non-reuse invariants), hybrid SHRINCS+P-521 PQC leaf verification, and P2MR Merkle script trees with PQC/ECC leaf dispatch and Tripwire disabling rules ($d \cdot G = P_{\text{tripwire}}$ shuts off ECC leaves permanently while leaving PQC leaves spendable).
+1. **Formalize SHRINCS and hybrid PQC leaves**: pure Lean 4 SHA-256, SHRINCS stateful FXMSS + WOTS+C (`w = 16`, 548 to 4,619 bytes) and stateless FIPS 205 SLH-DSA fallback (`h = 45, d = 5, k = 10, a = 13, w = 16`, 5,777 bytes) under a 48-byte public key, stateful index non-reuse invariants, and concatenated hybrid SHRINCS + P-521 leaf verification.
 2. **Build and verify C99 against the spec**: generate or verify constant-time C99 field and scalar kernels directly from the Lean 4 limb specs, rebuild the full library modules against `secp521r1_spec` with differential fuzzing, OpenSSL/RFC 6979 cross-checks, benchmarks, and `dudect`/valgrind-ct timing checks.
 
 ## Status & License

@@ -8,12 +8,16 @@ import Secp521r1Proofs.Scalar
 import Secp521r1Proofs.Group
 import Secp521r1Proofs.DER
 import Secp521r1Proofs.Hash
+import Secp521r1Proofs.BIP32
+import Secp521r1Proofs.P2MR
 
 open Secp521r1.Field
 open Secp521r1.Scalar
 open Secp521r1.Group
 open Secp521r1.DER
 open Secp521r1.Hash
+open Secp521r1.BIP32
+open Secp521r1.P2MR
 
 def hexDigitVal (c : Char) : Nat :=
   if '0' ≤ c && c ≤ '9' then c.toNat - '0'.toNat
@@ -233,6 +237,47 @@ def handleLine (line : String) : String :=
       match derDecode bs with
       | some (r, s) => s!"{toHexFixed r 132} {toHexFixed s 132}"
       | none => "err"
+  | ["bip32_master", seedHex] =>
+    match parseHexBytes? seedHex with
+    | none => "err"
+    | some seed =>
+      match masterFromSeed seed with
+      | some xprv => s!"{toHexFixed xprv.key 132} {bytesToHex xprv.chainCode}"
+      | none => "err"
+  | ["bip32_ckd_priv", skHex, chainHex, idxStr] =>
+    match parseHexBytes? chainHex, idxStr.toNat? with
+    | some chain, some idx =>
+      let parent : ExtPrivKey := ⟨parseHex skHex, chain, 0, List.replicate 4 0, 0⟩
+      match ckdPriv parent idx with
+      | some child => s!"{toHexFixed child.key 132} {bytesToHex child.chainCode}"
+      | none => "err"
+    | _, _ => "err"
+  | ["bip32_ckd_pub", pxHex, pyHex, chainHex, idxStr] =>
+    match parseHexBytes? chainHex, idxStr.toNat? with
+    | some chain, some idx =>
+      let parent : ExtPubKey := ⟨AffPoint.pt (parseHex pxHex) (parseHex pyHex), chain, 0, List.replicate 4 0, 0⟩
+      match ckdPub parent idx with
+      | some child =>
+        match child.pub with
+        | .inf => "err"
+        | .pt cx cy => s!"{toHexFixed cx 132} {toHexFixed cy 132} {bytesToHex child.chainCode}"
+      | none => "err"
+    | _, _ => "err"
+  | ["p2mr_leaf_hash", verHex] =>
+    match parseHexBytes? verHex with
+    | some [ver] => bytesToHex (p2mrLeafHash ver [])
+    | _ => "err"
+  | ["p2mr_leaf_hash", verHex, scriptHex] =>
+    match parseHexBytes? verHex, parseHexBytes? scriptHex with
+    | some [ver], some script => bytesToHex (p2mrLeafHash ver script)
+    | _, _ => "err"
+  | ["p2mr_branch_hash", aHex, bHex] =>
+    match parseHexBytes? aHex, parseHexBytes? bHex with
+    | some a, some b =>
+      if a.length == 32 && b.length == 32 then
+        bytesToHex (p2mrBranchHash a b)
+      else "err"
+    | _, _ => "err"
   | _ => "err"
 
 partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) : IO Unit := do
