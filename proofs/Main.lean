@@ -8,16 +8,20 @@ import Secp521r1Proofs.Scalar
 import Secp521r1Proofs.Group
 import Secp521r1Proofs.DER
 import Secp521r1Proofs.Hash
+import Secp521r1Proofs.SHA256
 import Secp521r1Proofs.BIP32
 import Secp521r1Proofs.P2MR
+import Secp521r1Proofs.SHRINCS
 
 open Secp521r1.Field
 open Secp521r1.Scalar
 open Secp521r1.Group
 open Secp521r1.DER
 open Secp521r1.Hash
+open Secp521r1.SHA256
 open Secp521r1.BIP32
 open Secp521r1.P2MR
+open Secp521r1.SHRINCS
 
 def hexDigitVal (c : Char) : Nat :=
   if '0' ≤ c && c ≤ '9' then c.toNat - '0'.toNat
@@ -278,6 +282,66 @@ def handleLine (line : String) : String :=
         bytesToHex (p2mrBranchHash a b)
       else "err"
     | _, _ => "err"
+  | ["sha256"] =>
+    bytesToHex (sha256 [])
+  | ["sha256", msgHex] =>
+    match parseHexBytes? msgHex with
+    | some msg => bytesToHex (sha256 msg)
+    | none => "err"
+  | ["hmac_sha256", keyHex] =>
+    match parseHexBytes? keyHex with
+    | some key => bytesToHex (hmacSha256 key [])
+    | none => "err"
+  | ["hmac_sha256", keyHex, msgHex] =>
+    match parseHexBytes? keyHex, parseHexBytes? msgHex with
+    | some key, some msg => bytesToHex (hmacSha256 key msg)
+    | _, _ => "err"
+  | ["shrincs_sf_root", skSeedHex, pkSeedHex, shapeStr, depthStr] =>
+    match parseHexBytes? skSeedHex, parseHexBytes? pkSeedHex, shapeStr.toNat?, depthStr.toNat? with
+    | some skSeed, some pkSeed, some shape, some depth =>
+      if shape < 256 && depth < 256 then
+        match shrincsSfRootGen skSeed pkSeed (UInt8.ofNat shape) (UInt8.ofNat depth) with
+        | some root => bytesToHex root
+        | none => "err"
+      else "err"
+    | _, _, _, _ => "err"
+  | ["shrincs_keygen", seedHex, shapeStr, depthStr] =>
+    match parseHexBytes? seedHex, shapeStr.toNat?, depthStr.toNat? with
+    | some seed, some shape, some depth =>
+      if shape < 256 && depth < 256 then
+        match shrincsKeygen seed (UInt8.ofNat shape) (UInt8.ofNat depth) with
+        | some (sk, pk) => s!"{bytesToHex sk} {bytesToHex pk}"
+        | none => "err"
+      else "err"
+    | _, _, _ => "err"
+  | ["shrincs_sign", msgHex, ctxHex, skHex, ctrStr] =>
+    let msgOpt := if msgHex == "-" then some [] else parseHexBytes? msgHex
+    let ctxOpt := if ctxHex == "-" then some [] else parseHexBytes? ctxHex
+    let ctrOpt : Option (Option Nat) :=
+      if ctrStr == "none" || ctrStr == "-" then some none
+      else ctrStr.toNat?.map some
+    match msgOpt, ctxOpt, parseHexBytes? skHex, ctrOpt with
+    | some msg, some ctx, some sk, some ctr =>
+      match shrincsSign msg ctx sk ctr none with
+      | some sig => bytesToHex sig
+      | none => "err"
+    | _, _, _, _ => "err"
+  | ["shrincs_verify", msgHex, sigHex, ctxHex, pkHex] =>
+    let msgOpt := if msgHex == "-" then some [] else parseHexBytes? msgHex
+    let ctxOpt := if ctxHex == "-" then some [] else parseHexBytes? ctxHex
+    match msgOpt, parseHexBytes? sigHex, ctxOpt, parseHexBytes? pkHex with
+    | some msg, some sig, some ctx, some pk =>
+      if shrincsVerify msg sig ctx pk then "1" else "0"
+    | _, _, _, _ => "err"
+  | ["hybrid_pqc_verify", shrincsPkHex, p521PxHex, msgHex, ctxHex, shrincsSigHex, p521RxHex, p521SHex] =>
+    let msgOpt := if msgHex == "-" then some [] else parseHexBytes? msgHex
+    let ctxOpt := if ctxHex == "-" then some [] else parseHexBytes? ctxHex
+    match parseHexBytes? shrincsPkHex, msgOpt, ctxOpt, parseHexBytes? shrincsSigHex with
+    | some spk, some msg, some ctx, some ssig =>
+      let pk : HybridPqcPubKey := ⟨spk, parseHex p521PxHex⟩
+      let sig : HybridPqcSig := ⟨ssig, parseHex p521RxHex, parseHex p521SHex⟩
+      if verifyHybridPqcLeaf pk msg ctx sig then "1" else "0"
+    | _, _, _, _ => "err"
   | _ => "err"
 
 partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) : IO Unit := do

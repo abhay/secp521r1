@@ -7,6 +7,8 @@ import Secp521r1Proofs.RCB
 import Secp521r1Proofs.SWU
 import Secp521r1Proofs.DER
 import Secp521r1Proofs.Hash
+import Secp521r1Proofs.SHA256
 import Secp521r1Proofs.Protocols
 import Secp521r1Proofs.BIP32
 import Secp521r1Proofs.P2MR
+import Secp521r1Proofs.SHRINCS
