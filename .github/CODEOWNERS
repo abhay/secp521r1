@@ -1,0 +1,7 @@
+/.github/                  @abhay
+/CMakeLists.txt            @abhay
+/SECURITY.md               @abhay
+/proofs/lean-toolchain     @abhay
+/proofs/lakefile.toml      @abhay
+/proofs/lake-manifest.json @abhay
+/scripts/                  @abhay

@@ -2,8 +2,9 @@
   Fiat-Crypto-style verified straight-line arithmetic IR and C99 code generator
   for NIST P-521 9x58-bit field arithmetic and 9x64-bit scalar arithmetic.
 
-  The exact same Lean 4 IR schedules (`feNormWeakSchedule`, `feMulColsIR`,
-  `feSqrColsIR`, `scalarMulColsIR`, `scalarSqrColsIR`, `scalarFold1ColsIR`,
+  The exact same Lean 4 IR schedules (`feNormWeakSchedule`, `feNormFullSchedule`,
+  `feNegateRaw`, `feSubRaw`, `feMulColsIR`, `feSqrColsIR`, `add9`/`csubN9WithFlag`,
+  `scalarSubN9`, `scalarMulColsIR`, `scalarSqrColsIR`, `scalarFold1ColsIR`,
   `scalarFold2ColsIR`, `scalarFold3ColsIR`) are BOTH:
     1. Evaluated and universally proved correct and overflow-free in Lean 4.
     2. Mechanically pretty-printed to strict ISO C99, constant-time routines.
@@ -204,6 +205,378 @@ theorem FeMulOut.toLimbsLt60 {r : Fe} (h : FeMulOut r) : FeLimbsLt r (2 ^ 60) :=
   unfold FeLimbsLt B58 B57 at *
   exact ⟨by omega, by omega, by omega, by omega, by omega,
          by omega, by omega, by omega, by omega⟩
+
+/-- Limb bound guaranteeing `2*MASK58 - a.n[0..7]` and `2*MASK57 - a.n[8]` never underflow.
+    Strictly contains canonical elements, `FeMulOut`, and outputs of `evalFeNormWeakIR`. -/
+def FeNegBound (a : Fe) : Prop :=
+  a.n0 ≤ 2 * MASK58 ∧ a.n1 ≤ 2 * MASK58 ∧ a.n2 ≤ 2 * MASK58 ∧
+  a.n3 ≤ 2 * MASK58 ∧ a.n4 ≤ 2 * MASK58 ∧ a.n5 ≤ 2 * MASK58 ∧
+  a.n6 ≤ 2 * MASK58 ∧ a.n7 ≤ 2 * MASK58 ∧ a.n8 ≤ 2 * MASK57
+
+theorem Fe.Canonical.toNegBound {a : Fe} (h : a.Canonical) : FeNegBound a := by
+  rcases h with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, _⟩
+  unfold FeNegBound MASK58 MASK57 B58 B57 at *
+  exact ⟨by omega, by omega, by omega, by omega, by omega,
+         by omega, by omega, by omega, by omega⟩
+
+theorem FeMulOut.toNegBound {a : Fe} (h : FeMulOut a) : FeNegBound a := by
+  rcases h with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  unfold FeNegBound MASK58 MASK57 B58 B57 at *
+  exact ⟨by omega, by omega, by omega, by omega, by omega,
+         by omega, by omega, by omega, by omega⟩
+
+theorem feNormWeakIR_negBound (a : Fe) (ha : FeLimbsLt a (2 ^ 63)) :
+    FeNegBound (evalFeNormWeakIR a) := by
+  rw [evalFeNormWeakIR_eq_feNormalizeWeak]
+  have hrb := carryChain_bounds a
+  have hex := carryChain_exact a
+  rcases ha with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  have hle : a.toNat < 2 ^ 528 := by unfold Fe.toNat; omega
+  have hc : (carryChain a).2 < 2 ^ 7 := by omega
+  unfold feNormalizeWeak FeNegBound MASK58 MASK57 B58 B57 at *
+  dsimp only at *
+  omega
+
+/-- Single full carry-and-wrap pass (9 steps): `0→1→…→8→0`. -/
+def feNormPassSchedule : List FeCarryStep :=
+  [ ⟨0, 1, .w58⟩, ⟨1, 2, .w58⟩, ⟨2, 3, .w58⟩, ⟨3, 4, .w58⟩,
+    ⟨4, 5, .w58⟩, ⟨5, 6, .w58⟩, ⟨6, 7, .w58⟩, ⟨7, 8, .w58⟩,
+    ⟨8, 0, .w57⟩ ]
+
+/-- Exact 18-step straight-line carry schedule for `secp521r1_fe_normalize`:
+    two consecutive `feNormPassSchedule` passes reduce any `< 2^63` limb element
+    into `[0, P]` with `n0..n7 < 2^58, n8 < 2^57`. -/
+def feNormFullSchedule : List FeCarryStep :=
+  feNormPassSchedule ++ feNormPassSchedule
+
+/-- Straight-line IR evaluator for `secp521r1_fe_normalize`, mirroring the constant-time
+    all-ones mask check `(t0 & ... & t7) == MASK58 && t8 == MASK57`. -/
+def evalFeNormIR (a : Fe) : Fe :=
+  let q := evalFeCarrySchedule feNormFullSchedule a
+  if (q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4 &&& q.n5 &&& q.n6 &&& q.n7) == MASK58 &&
+     q.n8 == MASK57 then
+    ⟨0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+  else
+    q
+
+private theorem evalFeCarrySchedule_append (s1 s2 : List FeCarryStep) (a : Fe) :
+    evalFeCarrySchedule (s1 ++ s2) a = evalFeCarrySchedule s2 (evalFeCarrySchedule s1 a) := by
+  induction s1 generalizing a with
+  | nil => rfl
+  | cons s ss ih => simp only [List.cons_append, evalFeCarrySchedule, ih]
+
+private theorem feCarryScheduleNoU64Overflow_append (s1 s2 : List FeCarryStep) (a : Fe) :
+    feCarryScheduleNoU64Overflow s1 a →
+    feCarryScheduleNoU64Overflow s2 (evalFeCarrySchedule s1 a) →
+    feCarryScheduleNoU64Overflow (s1 ++ s2) a := by
+  induction s1 generalizing a with
+  | nil => intro _ h2; exact h2
+  | cons s ss ih =>
+      intro h1 h2
+      simp only [List.cons_append, feCarryScheduleNoU64Overflow] at h1 ⊢
+      exact ⟨h1.1, ih (evalFeCarryStep a s) h1.2 h2⟩
+
+private theorem evalFeNormPass_eq (a : Fe) :
+    evalFeCarrySchedule feNormPassSchedule a =
+      let (r, c) := carryChain a
+      ⟨r.n0 + c, r.n1, r.n2, r.n3, r.n4, r.n5, r.n6, r.n7, r.n8⟩ := by
+  simp only [feNormPassSchedule, evalFeCarrySchedule, evalFeCarryStep,
+    FeLimbWidth.base, feLimb, feSetLimb, carryChain]
+
+private theorem feNormPass_no_u64_overflow (a : Fe) (ha : FeLimbsLt a (2 ^ 63)) :
+    feCarryScheduleNoU64Overflow feNormPassSchedule a := by
+  rcases ha with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  simp only [feCarryScheduleNoU64Overflow, feNormPassSchedule, evalFeCarryStep,
+    FeLimbWidth.base, feLimb, feSetLimb, FeLimbsLt, B58, B57, B64]
+  generalize hs1 : a.n1 + a.n0 / 2 ^ 58 = s1
+  generalize hs2 : a.n2 + s1 / 2 ^ 58 = s2
+  generalize hs3 : a.n3 + s2 / 2 ^ 58 = s3
+  generalize hs4 : a.n4 + s3 / 2 ^ 58 = s4
+  generalize hs5 : a.n5 + s4 / 2 ^ 58 = s5
+  generalize hs6 : a.n6 + s5 / 2 ^ 58 = s6
+  generalize hs7 : a.n7 + s6 / 2 ^ 58 = s7
+  generalize hs8 : a.n8 + s7 / 2 ^ 58 = s8
+  have b1 : s1 < 2 ^ 63 + 2 ^ 6 := by omega
+  have b2 : s2 < 2 ^ 63 + 2 ^ 6 := by omega
+  have b3 : s3 < 2 ^ 63 + 2 ^ 6 := by omega
+  have b4 : s4 < 2 ^ 63 + 2 ^ 6 := by omega
+  have b5 : s5 < 2 ^ 63 + 2 ^ 6 := by omega
+  have b6 : s6 < 2 ^ 63 + 2 ^ 6 := by omega
+  have b7 : s7 < 2 ^ 63 + 2 ^ 6 := by omega
+  have b8 : s8 < 2 ^ 63 + 2 ^ 6 := by omega
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩,
+          ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩⟩
+
+private theorem land_eq_mask58_iff {x y : Nat} (hx : x ≤ MASK58) (hy : y ≤ MASK58) :
+    (x &&& y) = MASK58 ↔ x = MASK58 ∧ y = MASK58 := by
+  constructor
+  · intro h
+    have hl : (x &&& y) ≤ x := Nat.and_le_left
+    have hr : (x &&& y) ≤ y := Nat.and_le_right
+    omega
+  · rintro ⟨rfl, rfl⟩
+    exact Nat.and_self MASK58
+
+/-- Flagship theorem: `evalFeNormIR` on any input with limbs `< 2^63` produces a canonical
+    field element equal to `a.toNat % P`, with zero `uint64_t` overflow throughout all 18 steps. -/
+theorem feNormIR_correct (a : Fe) (ha : FeLimbsLt a (2 ^ 63)) :
+    (evalFeNormIR a).Canonical ∧
+    (evalFeNormIR a).toNat = a.toNat % P ∧
+    feCarryScheduleNoU64Overflow feNormFullSchedule a := by
+  -- Pass 1
+  have hnov1 := feNormPass_no_u64_overflow a ha
+  have hw_eq := evalFeNormPass_eq a
+  have hr1_ex := carryChain_exact a
+  have hr1_b := carryChain_bounds a
+  have ha_val : a.toNat < 2 ^ 528 := by
+    rcases ha with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    unfold Fe.toNat; omega
+  generalize hcc1 : carryChain a = cc1 at hw_eq hr1_ex hr1_b
+  rcases cc1 with ⟨r1, c1⟩
+  dsimp only at hw_eq hr1_ex hr1_b
+  have hc1_lt : c1 < 2 ^ 7 := by omega
+  let w : Fe := ⟨r1.n0 + c1, r1.n1, r1.n2, r1.n3, r1.n4, r1.n5, r1.n6, r1.n7, r1.n8⟩
+  have hw_limbs : FeLimbsLt w (2 ^ 63) := by
+    rcases hr1_b with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8⟩
+    unfold FeLimbsLt w B58 B57 at *
+    dsimp only
+    exact ⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩
+  have hw_toNat : w.toNat = r1.toNat + c1 := by
+    unfold Fe.toNat w; dsimp only; omega
+  have hr1_le_P : r1.toNat ≤ P := by
+    rcases hr1_b with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8⟩
+    unfold Fe.toNat B58 B57 P at *; omega
+  have hw_le : w.toNat ≤ P + 127 := by omega
+  have hw_mod : w.toNat % P = a.toNat % P := by
+    rw [hw_toNat, ← hr1_ex, Nat.mul_comm c1 (2 ^ 521), mersenne_fold]
+  -- Pass 2
+  have hnov2 := feNormPass_no_u64_overflow w hw_limbs
+  have hnov_full : feCarryScheduleNoU64Overflow feNormFullSchedule a := by
+    apply feCarryScheduleNoU64Overflow_append feNormPassSchedule feNormPassSchedule a hnov1
+    rw [hw_eq]
+    exact hnov2
+  have hq_sched : evalFeCarrySchedule feNormFullSchedule a = evalFeCarrySchedule feNormPassSchedule w := by
+    unfold feNormFullSchedule
+    rw [evalFeCarrySchedule_append, hw_eq]
+  have hq_eq := evalFeNormPass_eq w
+  have hr2_ex := carryChain_exact w
+  have hr2_b := carryChain_bounds w
+  generalize hcc2 : carryChain w = cc2 at hq_eq hr2_ex hr2_b
+  rcases cc2 with ⟨r2, c2⟩
+  dsimp only at hq_eq hr2_ex hr2_b
+  let q : Fe := ⟨r2.n0 + c2, r2.n1, r2.n2, r2.n3, r2.n4, r2.n5, r2.n6, r2.n7, r2.n8⟩
+  have hq_toNat : q.toNat = r2.toNat + c2 := by
+    unfold Fe.toNat q; dsimp only; omega
+  have hc2_le1 : c2 ≤ 1 := by unfold P at hw_le; omega
+  have hq_bounds :
+      q.n0 < B58 ∧ q.n1 < B58 ∧ q.n2 < B58 ∧ q.n3 < B58 ∧
+      q.n4 < B58 ∧ q.n5 < B58 ∧ q.n6 < B58 ∧ q.n7 < B58 ∧ q.n8 < B57 ∧
+      q.toNat ≤ P := by
+    rcases hr2_b with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8⟩
+    have hr2_le_P : r2.toNat ≤ P := by unfold Fe.toNat B58 B57 P at *; omega
+    by_cases hc2 : c2 = 0
+    · unfold q B58 B57 P at *; dsimp only; omega
+    · have hc2_eq1 : c2 = 1 := by omega
+      have hr2_small : r2.toNat ≤ 126 := by unfold P at hw_le; omega
+      have hr2_n0_small : r2.n0 ≤ 126 := by unfold Fe.toNat at hr2_small; omega
+      unfold q B58 B57 P at *; dsimp only; omega
+  have hq_mod : q.toNat % P = a.toNat % P := by
+    rw [← hw_mod, hq_toNat, ← hr2_ex, Nat.mul_comm c2 (2 ^ 521), mersenne_fold]
+  -- All-ones bitwise-AND check
+  rcases hq_bounds with ⟨q0, q1, q2, q3, q4, q5, q6, q7, q8, hq_le_P⟩
+  have hle0 : q.n0 ≤ MASK58 := by unfold MASK58; omega
+  have hle1 : q.n1 ≤ MASK58 := by unfold MASK58; omega
+  have hle2 : q.n2 ≤ MASK58 := by unfold MASK58; omega
+  have hle3 : q.n3 ≤ MASK58 := by unfold MASK58; omega
+  have hle4 : q.n4 ≤ MASK58 := by unfold MASK58; omega
+  have hle5 : q.n5 ≤ MASK58 := by unfold MASK58; omega
+  have hle6 : q.n6 ≤ MASK58 := by unfold MASK58; omega
+  have hle7 : q.n7 ≤ MASK58 := by unfold MASK58; omega
+  have hland_le : ∀ x y : Nat, x ≤ MASK58 → (x &&& y) ≤ MASK58 := by
+    intro x y hx; exact Nat.le_trans Nat.and_le_left hx
+  have ha01 : (q.n0 &&& q.n1) ≤ MASK58 := hland_le _ _ hle0
+  have ha02 : (q.n0 &&& q.n1 &&& q.n2) ≤ MASK58 := hland_le _ _ ha01
+  have ha03 : (q.n0 &&& q.n1 &&& q.n2 &&& q.n3) ≤ MASK58 := hland_le _ _ ha02
+  have ha04 : (q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4) ≤ MASK58 := hland_le _ _ ha03
+  have ha05 : (q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4 &&& q.n5) ≤ MASK58 := hland_le _ _ ha04
+  have ha06 : (q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4 &&& q.n5 &&& q.n6) ≤ MASK58 := hland_le _ _ ha05
+  have hland_iff :
+      (q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4 &&& q.n5 &&& q.n6 &&& q.n7) = MASK58 ↔
+      q.n0 = MASK58 ∧ q.n1 = MASK58 ∧ q.n2 = MASK58 ∧ q.n3 = MASK58 ∧
+      q.n4 = MASK58 ∧ q.n5 = MASK58 ∧ q.n6 = MASK58 ∧ q.n7 = MASK58 := by
+    rw [land_eq_mask58_iff ha06 hle7, land_eq_mask58_iff ha05 hle6,
+        land_eq_mask58_iff ha04 hle5, land_eq_mask58_iff ha03 hle4,
+        land_eq_mask58_iff ha02 hle3, land_eq_mask58_iff ha01 hle2,
+        land_eq_mask58_iff hle0 hle1]
+    simp only [and_assoc]
+  have hall_iff :
+      ((q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4 &&& q.n5 &&& q.n6 &&& q.n7) = MASK58 ∧
+       q.n8 = MASK57) ↔ q.toNat = P := by
+    rw [hland_iff]
+    unfold Fe.toNat MASK58 MASK57 B58 B57 P at *
+    omega
+  unfold evalFeNormIR
+  rw [hq_sched, hq_eq]
+  dsimp only
+  change (if (q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4 &&& q.n5 &&& q.n6 &&& q.n7) == MASK58 &&
+             q.n8 == MASK57 then Fe.mk 0 0 0 0 0 0 0 0 0 else q).Canonical ∧
+         (if (q.n0 &&& q.n1 &&& q.n2 &&& q.n3 &&& q.n4 &&& q.n5 &&& q.n6 &&& q.n7) == MASK58 &&
+             q.n8 == MASK57 then Fe.mk 0 0 0 0 0 0 0 0 0 else q).toNat = a.toNat % P ∧
+         feCarryScheduleNoU64Overflow feNormFullSchedule a
+  split
+  · rename_i hcond
+    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+    have hq_eq_P : q.toNat = P := hall_iff.mp hcond
+    refine ⟨?_, ?_, hnov_full⟩
+    · unfold Fe.Canonical Fe.toNat B58 B57 P; dsimp only; omega
+    · rw [← hq_mod, hq_eq_P, Nat.mod_self]; rfl
+  · rename_i hcond
+    have hq_ne_P : q.toNat ≠ P := by
+      intro heq
+      have ⟨h1, h2⟩ := hall_iff.mpr heq
+      apply hcond
+      simp [h1, h2]
+    have hq_lt_P : q.toNat < P := by omega
+    refine ⟨⟨q0, q1, q2, q3, q4, q5, q6, q7, q8, hq_lt_P⟩, ?_, hnov_full⟩
+    rw [← hq_mod, Nat.mod_eq_of_lt hq_lt_P]
+
+/-- Raw 9-limb subtraction from `2 * P` before weak normalization. -/
+def feNegateRaw (a : Fe) : Fe :=
+  ⟨2 * MASK58 - a.n0, 2 * MASK58 - a.n1, 2 * MASK58 - a.n2,
+   2 * MASK58 - a.n3, 2 * MASK58 - a.n4, 2 * MASK58 - a.n5,
+   2 * MASK58 - a.n6, 2 * MASK58 - a.n7, 2 * MASK57 - a.n8⟩
+
+/-- Straight-line IR evaluator for `secp521r1_fe_negate`. -/
+def evalFeNegateIR (a : Fe) : Fe :=
+  evalFeCarrySchedule feNormWeakSchedule (feNegateRaw a)
+
+/-- Flagship theorem: `evalFeNegateIR` on any input satisfying `FeNegBound` has zero
+    unsigned underflow, zero `uint64_t` overflow throughout `feNormWeakSchedule`,
+    negates `a` modulo `P`, and preserves both `WeakNorm` and `FeNegBound`. -/
+theorem feNegateIR_correct (a : Fe) (ha : FeNegBound a) :
+    (evalFeNegateIR a).toNat % P = (P - a.toNat % P) % P ∧
+    ((evalFeNegateIR a).toNat + a.toNat) % P = 0 ∧
+    (evalFeNegateIR a).WeakNorm ∧
+    FeNegBound (evalFeNegateIR a) ∧
+    feCarryScheduleNoU64Overflow feNormWeakSchedule (feNegateRaw a) := by
+  have hraw_lt62 : FeLimbsLt (feNegateRaw a) (2 ^ 62) := by
+    unfold feNegateRaw FeLimbsLt MASK58 MASK57 B58 B57
+    dsimp only
+    exact ⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩
+  have hraw_lt63 : FeLimbsLt (feNegateRaw a) (2 ^ 63) := by
+    rcases hraw_lt62 with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    exact ⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩
+  have hnw := feNormWeakIR_correct (feNegateRaw a) hraw_lt62
+  have hnb := feNormWeakIR_negBound (feNegateRaw a) hraw_lt63
+  have hsum_2P : (feNegateRaw a).toNat + a.toNat = 2 * P := by
+    rcases ha with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    unfold feNegateRaw Fe.toNat MASK58 MASK57 B58 B57 P at *
+    dsimp only
+    omega
+  have hmod_eq : (evalFeNegateIR a).toNat % P = (feNegateRaw a).toNat % P := hnw.1
+  have hcancel : ((evalFeNegateIR a).toNat + a.toNat) % P = 0 := by
+    rw [Nat.add_mod, hmod_eq, ← Nat.add_mod, hsum_2P]
+    have h2p : 2 * P = 0 + P * 2 := by omega
+    rw [h2p, Nat.add_mul_mod_self_left]
+    exact Nat.zero_mod P
+  have hneg_mod : (evalFeNegateIR a).toNat % P = (P - a.toNat % P) % P := by
+    have ha_lt : a.toNat % P < P := Nat.mod_lt _ P_pos
+    have hr_lt : (evalFeNegateIR a).toNat % P < P := Nat.mod_lt _ P_pos
+    rw [Nat.add_mod] at hcancel
+    by_cases ha0 : a.toNat % P = 0
+    · rw [ha0] at hcancel ⊢
+      rw [Nat.add_zero, Nat.mod_mod] at hcancel
+      rw [Nat.sub_zero, Nat.mod_self]
+      exact hcancel
+    · have hlt_2P : (evalFeNegateIR a).toNat % P + a.toNat % P < 2 * P := by omega
+      have hge_P : (evalFeNegateIR a).toNat % P + a.toNat % P ≥ P := by
+        by_cases hlt : (evalFeNegateIR a).toNat % P + a.toNat % P < P
+        · have := Nat.mod_eq_of_lt hlt
+          omega
+        · omega
+      have hsum_eq_P : (evalFeNegateIR a).toNat % P + a.toNat % P = P := by
+        have hsub : ((evalFeNegateIR a).toNat % P + a.toNat % P - P) + P * 1 =
+            (evalFeNegateIR a).toNat % P + a.toNat % P := by omega
+        rw [← hsub, Nat.add_mul_mod_self_left,
+            Nat.mod_eq_of_lt (by omega)] at hcancel
+        omega
+      have hr_eq : (evalFeNegateIR a).toNat % P = P - a.toNat % P := by omega
+      rw [hr_eq]
+      exact (Nat.mod_eq_of_lt (show P - a.toNat % P < P by omega)).symm
+  exact ⟨hneg_mod, hcancel, hnw.2.1, hnb, hnw.2.2⟩
+
+/-- Raw 9-limb subtraction `a + (2*P - b)` before weak normalization. -/
+def feSubRaw (a b : Fe) : Fe :=
+  ⟨a.n0 + (2 * MASK58 - b.n0), a.n1 + (2 * MASK58 - b.n1), a.n2 + (2 * MASK58 - b.n2),
+   a.n3 + (2 * MASK58 - b.n3), a.n4 + (2 * MASK58 - b.n4), a.n5 + (2 * MASK58 - b.n5),
+   a.n6 + (2 * MASK58 - b.n6), a.n7 + (2 * MASK58 - b.n7), a.n8 + (2 * MASK57 - b.n8)⟩
+
+/-- Straight-line IR evaluator for `secp521r1_fe_sub`. -/
+def evalFeSubIR (a b : Fe) : Fe :=
+  evalFeCarrySchedule feNormWeakSchedule (feSubRaw a b)
+
+/-- Flagship theorem: `evalFeSubIR` on `a` with limbs `< 2^61` and `b` satisfying `FeNegBound`
+    has zero underflow, zero `uint64_t` overflow throughout, computes `a - b (mod P)`,
+    and preserves both `WeakNorm` and `FeNegBound`. -/
+theorem feSubIR_correct (a b : Fe) (ha : FeLimbsLt a (2 ^ 61)) (hb : FeNegBound b) :
+    ((evalFeSubIR a b).toNat + b.toNat) % P = a.toNat % P ∧
+    (evalFeSubIR a b).toNat % P = (a.toNat % P + (P - b.toNat % P)) % P ∧
+    (evalFeSubIR a b).WeakNorm ∧
+    FeNegBound (evalFeSubIR a b) ∧
+    FeLimbsLt (feSubRaw a b) B64 ∧
+    feCarryScheduleNoU64Overflow feNormWeakSchedule (feSubRaw a b) := by
+  have hraw_lt62 : FeLimbsLt (feSubRaw a b) (2 ^ 62) := by
+    rcases ha with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    unfold feSubRaw FeLimbsLt MASK58 MASK57 B58 B57 at *
+    dsimp only
+    exact ⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩
+  have hraw_lt63 : FeLimbsLt (feSubRaw a b) (2 ^ 63) := by
+    rcases hraw_lt62 with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    exact ⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩
+  have hraw_lt64 : FeLimbsLt (feSubRaw a b) B64 := by
+    rcases hraw_lt62 with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    unfold B64
+    exact ⟨by omega, by omega, by omega, by omega, by omega,
+           by omega, by omega, by omega, by omega⟩
+  have hnw := feNormWeakIR_correct (feSubRaw a b) hraw_lt62
+  have hnb := feNormWeakIR_negBound (feSubRaw a b) hraw_lt63
+  have hsum_2P : (feSubRaw a b).toNat + b.toNat = a.toNat + 2 * P := by
+    rcases hb with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    unfold feSubRaw Fe.toNat MASK58 MASK57 B58 B57 P at *
+    dsimp only
+    omega
+  have hmod_eq : (evalFeSubIR a b).toNat % P = (feSubRaw a b).toNat % P := hnw.1
+  have hadd_b : ((evalFeSubIR a b).toNat + b.toNat) % P = a.toNat % P := by
+    rw [Nat.add_mod, hmod_eq, ← Nat.add_mod, hsum_2P, Nat.mul_comm 2 P, Nat.add_mul_mod_self_left]
+  have hsub_mod : (evalFeSubIR a b).toNat % P = (a.toNat % P + (P - b.toNat % P)) % P := by
+    have hb_lt : b.toNat % P < P := Nat.mod_lt _ P_pos
+    have hr_lt : (evalFeSubIR a b).toNat % P < P := Nat.mod_lt _ P_pos
+    have h1 : ((evalFeSubIR a b).toNat % P + b.toNat % P) % P = a.toNat % P := by
+      rw [← Nat.add_mod]; exact hadd_b
+    calc (evalFeSubIR a b).toNat % P
+        = ((evalFeSubIR a b).toNat % P + P * 1) % P := by
+            rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hr_lt]
+      _ = ((evalFeSubIR a b).toNat % P + b.toNat % P + (P - b.toNat % P)) % P := by
+            congr 1; omega
+      _ = (((evalFeSubIR a b).toNat % P + b.toNat % P) % P + (P - b.toNat % P) % P) % P := by
+            rw [Nat.add_mod]
+      _ = (a.toNat % P + (P - b.toNat % P) % P) % P := by rw [h1]
+      _ = (a.toNat % P % P + (P - b.toNat % P) % P) % P := by rw [Nat.mod_mod]
+      _ = (a.toNat % P + (P - b.toNat % P)) % P := by rw [← Nat.add_mod]
+  exact ⟨hadd_b, hsub_mod, hnw.2.1, hnb, hraw_lt64, hnw.2.2⟩
 
 /-- One weighted product term `(coeff * a[aIdx]) * b[bIdx]` in a field column. -/
 structure FeTerm where
@@ -1182,7 +1555,7 @@ def csubN9Step (di ni borrow : Nat) : Nat × Nat :=
   let diff2 := diff1 + b2 * B64 - borrow
   (diff2, b1 + b2)
 
-def csubN9 (v : Scalar9) : Scalar9 :=
+def csubN9WithFlag (v : Scalar9) : Scalar9 × Nat :=
   let (s0, br0) := csubN9Step v.d0 (nLimb 0) 0
   let (s1, br1) := csubN9Step v.d1 (nLimb 1) br0
   let (s2, br2) := csubN9Step v.d2 (nLimb 2) br1
@@ -1192,7 +1565,11 @@ def csubN9 (v : Scalar9) : Scalar9 :=
   let (s6, br6) := csubN9Step v.d6 (nLimb 6) br5
   let (s7, br7) := csubN9Step v.d7 (nLimb 7) br6
   let (s8, br8) := csubN9Step v.d8 (nLimb 8) br7
-  if br8 == 0 then ⟨s0, s1, s2, s3, s4, s5, s6, s7, s8⟩ else v
+  let ov := 1 - br8
+  (if br8 == 0 then ⟨s0, s1, s2, s3, s4, s5, s6, s7, s8⟩ else v, ov)
+
+def csubN9 (v : Scalar9) : Scalar9 :=
+  (csubN9WithFlag v).1
 
 private theorem csubN9Step_spec (di ni borrow : Nat)
     (hdi : di < B64) (hni : ni < B64) (hbr : borrow ≤ 1) :
@@ -1202,10 +1579,12 @@ private theorem csubN9Step_spec (di ni borrow : Nat)
   dsimp only
   split <;> split <;> omega
 
-theorem csubN9_spec (v : Scalar9) (hv : v.LimbsU64) :
-    (csubN9 v).LimbsU64 ∧ (csubN9 v).toNat = csubN v.toNat := by
+theorem csubN9WithFlag_spec (v : Scalar9) (hv : v.LimbsU64) :
+    (csubN9WithFlag v).1.LimbsU64 ∧
+    (csubN9WithFlag v).1.toNat = csubN v.toNat ∧
+    (csubN9WithFlag v).2 = (if v.toNat ≥ N then 1 else 0) := by
   rcases hv with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
-  unfold csubN9 csubN
+  unfold csubN9WithFlag csubN
   have e0 := csubN9Step_spec v.d0 (nLimb 0) 0 h0 (nLimb_lt_B64 0) (by omega)
   dsimp only at e0
   generalize csubN9Step v.d0 (nLimb 0) 0 = r0 at e0 ⊢
@@ -1271,7 +1650,7 @@ theorem csubN9_spec (v : Scalar9) (hv : v.LimbsU64) :
     have hsub_eq : (Scalar9.mk s0 s1 s2 s3 s4 s5 s6 s7 s8).toNat = v.toNat - N :=
       Nat.eq_sub_of_add_eq hsum0
     simp only [hbr0, beq_self_eq_true, ↓reduceIte, hge]
-    exact ⟨⟨e0.1, e1.1, e2.1, e3.1, e4.1, e5.1, e6.1, e7.1, e8.1⟩, hsub_eq⟩
+    exact ⟨⟨e0.1, e1.1, e2.1, e3.1, e4.1, e5.1, e6.1, e7.1, e8.1⟩, hsub_eq, trivial⟩
   · have hbr1 : br8 = 1 := by clear h0 h1 h2 h3 h4 h5 h6 h7 h8 e0 e1 e2 e3 e4 e5 e6 e7 e8 hN hsum hs_lt hv_lt; omega
     have hsum1 : (Scalar9.mk s0 s1 s2 s3 s4 s5 s6 s7 s8).toNat + N = v.toNat + 2 ^ 576 := by
       rw [hbr1, Nat.one_mul] at hsum; exact hsum
@@ -1281,9 +1660,250 @@ theorem csubN9_spec (v : Scalar9) (hv : v.LimbsU64) :
         Nat.add_lt_add_of_lt_of_le hs_lt hge
       rw [Nat.add_comm (2 ^ 576) v.toNat, ← hsum1] at h1
       exact Nat.lt_irrefl _ h1
-    have hneq : (br8 == 0) = false := beq_false_of_ne hbr0
-    simp only [hneq, Bool.false_eq_true, ↓reduceIte, hlt]
-    exact ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩, trivial⟩
+    have h10 : ((1 : Nat) == 0) = false := rfl
+    simp only [hbr1, h10, Bool.false_eq_true, ↓reduceIte, hlt]
+    exact ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩, trivial, trivial⟩
+
+theorem csubN9_spec (v : Scalar9) (hv : v.LimbsU64) :
+    (csubN9 v).LimbsU64 ∧ (csubN9 v).toNat = csubN v.toNat :=
+  let h := csubN9WithFlag_spec v hv
+  ⟨h.1, h.2.1⟩
+
+/-- One 64-bit ripple-carry addition step mirroring
+    `t1 = ai + bi; c1 = (t1 < ai); t2 = t1 + carry; c2 = (t2 < t1); carry = c1 + c2`. -/
+def add9Step (ai bi carry : Nat) : Nat × Nat :=
+  let s1 := (ai + bi) % B64
+  let c1 := if s1 < ai then 1 else 0
+  let s2 := (s1 + carry) % B64
+  let c2 := if s2 < s1 then 1 else 0
+  (s2, c1 + c2)
+
+private theorem add9Step_spec (ai bi carry : Nat)
+    (hai : ai < B64) (hbi : bi < B64) (hc : carry ≤ 1) :
+    let (s, c') := add9Step ai bi carry
+    s < B64 ∧ c' ≤ 1 ∧ s + c' * B64 = ai + bi + carry := by
+  unfold add9Step B64 at *
+  dsimp only
+  split <;> split <;> omega
+
+/-- 9-limb ripple-carry addition returning `(sum, carryOut)`. -/
+def add9 (a b : Scalar9) : Scalar9 × Nat :=
+  let (s0, c0) := add9Step a.d0 b.d0 0
+  let (s1, c1) := add9Step a.d1 b.d1 c0
+  let (s2, c2) := add9Step a.d2 b.d2 c1
+  let (s3, c3) := add9Step a.d3 b.d3 c2
+  let (s4, c4) := add9Step a.d4 b.d4 c3
+  let (s5, c5) := add9Step a.d5 b.d5 c4
+  let (s6, c6) := add9Step a.d6 b.d6 c5
+  let (s7, c7) := add9Step a.d7 b.d7 c6
+  let (s8, c8) := add9Step a.d8 b.d8 c7
+  (⟨s0, s1, s2, s3, s4, s5, s6, s7, s8⟩, c8)
+
+theorem add9_spec (a b : Scalar9) (ha : a.LimbsU64) (hb : b.LimbsU64) :
+    let (sum, carryOut) := add9 a b
+    sum.LimbsU64 ∧ carryOut ≤ 1 ∧
+    sum.toNat + carryOut * 2 ^ 576 = a.toNat + b.toNat := by
+  rcases ha with ⟨ha0, ha1, ha2, ha3, ha4, ha5, ha6, ha7, ha8⟩
+  rcases hb with ⟨hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, hb8⟩
+  unfold add9
+  have e0 := add9Step_spec a.d0 b.d0 0 ha0 hb0 (by omega)
+  dsimp only at e0; generalize add9Step a.d0 b.d0 0 = r0 at e0 ⊢; rcases r0 with ⟨s0, c0⟩; dsimp only at e0 ⊢
+  have e1 := add9Step_spec a.d1 b.d1 c0 ha1 hb1 e0.2.1
+  dsimp only at e1; generalize add9Step a.d1 b.d1 c0 = r1 at e1 ⊢; rcases r1 with ⟨s1, c1⟩; dsimp only at e1 ⊢
+  have e2 := add9Step_spec a.d2 b.d2 c1 ha2 hb2 e1.2.1
+  dsimp only at e2; generalize add9Step a.d2 b.d2 c1 = r2 at e2 ⊢; rcases r2 with ⟨s2, c2⟩; dsimp only at e2 ⊢
+  have e3 := add9Step_spec a.d3 b.d3 c2 ha3 hb3 e2.2.1
+  dsimp only at e3; generalize add9Step a.d3 b.d3 c2 = r3 at e3 ⊢; rcases r3 with ⟨s3, c3⟩; dsimp only at e3 ⊢
+  have e4 := add9Step_spec a.d4 b.d4 c3 ha4 hb4 e3.2.1
+  dsimp only at e4; generalize add9Step a.d4 b.d4 c3 = r4 at e4 ⊢; rcases r4 with ⟨s4, c4⟩; dsimp only at e4 ⊢
+  have e5 := add9Step_spec a.d5 b.d5 c4 ha5 hb5 e4.2.1
+  dsimp only at e5; generalize add9Step a.d5 b.d5 c4 = r5 at e5 ⊢; rcases r5 with ⟨s5, c5⟩; dsimp only at e5 ⊢
+  have e6 := add9Step_spec a.d6 b.d6 c5 ha6 hb6 e5.2.1
+  dsimp only at e6; generalize add9Step a.d6 b.d6 c5 = r6 at e6 ⊢; rcases r6 with ⟨s6, c6⟩; dsimp only at e6 ⊢
+  have e7 := add9Step_spec a.d7 b.d7 c6 ha7 hb7 e6.2.1
+  dsimp only at e7; generalize add9Step a.d7 b.d7 c6 = r7 at e7 ⊢; rcases r7 with ⟨s7, c7⟩; dsimp only at e7 ⊢
+  have e8 := add9Step_spec a.d8 b.d8 c7 ha8 hb8 e7.2.1
+  dsimp only at e8; generalize add9Step a.d8 b.d8 c7 = r8 at e8 ⊢; rcases r8 with ⟨s8, c8⟩; dsimp only at e8 ⊢
+  refine ⟨⟨e0.1, e1.1, e2.1, e3.1, e4.1, e5.1, e6.1, e7.1, e8.1⟩, e8.2.1, ?_⟩
+  unfold Scalar9.toNat; dsimp only
+  have q0 := e0.2.2; have q1 := e1.2.2; have q2 := e2.2.2
+  have q3 := e3.2.2; have q4 := e4.2.2; have q5 := e5.2.2
+  have q6 := e6.2.2; have q7 := e7.2.2; have q8 := e8.2.2
+  unfold B64 at q0 q1 q2 q3 q4 q5 q6 q7 q8
+  grind
+
+/-- Straight-line IR evaluator for `secp521r1_scalar_add`, returning `(result, overflowFlag)`. -/
+def evalScalarAddIR (a b : Scalar9) : Scalar9 × Nat :=
+  csubN9WithFlag (add9 a b).1
+
+/-- Flagship theorem: `evalScalarAddIR` on canonical scalars computes exact `(a + b) % N`
+    with canonical output, zero 9-limb carry overflow (`a + b < 2^522 < 2^576`), and
+    exact overflow flag `ov = if a + b ≥ N then 1 else 0`. -/
+theorem scalarAddIR_correct (a b : Scalar9) (ha : a.Canonical) (hb : b.Canonical) :
+    let (sum, carryOut) := add9 a b
+    let (res, ov) := evalScalarAddIR a b
+    carryOut = 0 ∧
+    sum.LimbsU64 ∧
+    sum.toNat = a.toNat + b.toNat ∧
+    res.Canonical ∧
+    res.toNat = (a.toNat + b.toNat) % N ∧
+    ov = (if a.toNat + b.toNat ≥ N then 1 else 0) := by
+  have hadd := add9_spec a b ha.1 hb.1
+  dsimp only at hadd
+  generalize hadd_def : add9 a b = radd at hadd
+  rcases radd with ⟨sum, carryOut⟩
+  dsimp only at hadd
+  have hsum_lt : a.toNat + b.toNat < 2 ^ 576 := by
+    have ha' := Nat.lt_trans ha.2 N_lt_2_521
+    have hb' := Nat.lt_trans hb.2 N_lt_2_521
+    omega
+  have hc0 : carryOut = 0 := by
+    have hmul : carryOut * 2 ^ 576 ≤ a.toNat + b.toNat := by omega
+    by_cases h : carryOut = 0
+    · exact h
+    · have : 1 * 2 ^ 576 ≤ carryOut * 2 ^ 576 := Nat.mul_le_mul_right _ (by omega)
+      omega
+  have hsum_eq : sum.toNat = a.toNat + b.toNat := by
+    have h := hadd.2.2
+    rw [hc0, Nat.zero_mul, Nat.add_zero] at h
+    exact h
+  have hcsub := csubN9WithFlag_spec sum hadd.1
+  have hsc := scalarAdd_correct a.toNat b.toNat ha.2 hb.2
+  unfold evalScalarAddIR
+  rw [hadd_def]
+  dsimp only
+  rw [hsum_eq] at hcsub
+  exact ⟨hc0, hadd.1, hsum_eq, ⟨hcsub.1, by rw [hcsub.2.1]; exact hsc.1⟩,
+         by rw [hcsub.2.1]; exact hsc.2, hcsub.2.2⟩
+
+/-- 9-limb borrow-chain subtraction `N - a` returning `(diff, borrowOut)`. -/
+def scalarSubN9 (a : Scalar9) : Scalar9 × Nat :=
+  let (d0, br0) := csubN9Step (nLimb 0) a.d0 0
+  let (d1, br1) := csubN9Step (nLimb 1) a.d1 br0
+  let (d2, br2) := csubN9Step (nLimb 2) a.d2 br1
+  let (d3, br3) := csubN9Step (nLimb 3) a.d3 br2
+  let (d4, br4) := csubN9Step (nLimb 4) a.d4 br3
+  let (d5, br5) := csubN9Step (nLimb 5) a.d5 br4
+  let (d6, br6) := csubN9Step (nLimb 6) a.d6 br5
+  let (d7, br7) := csubN9Step (nLimb 7) a.d7 br6
+  let (d8, br8) := csubN9Step (nLimb 8) a.d8 br7
+  (⟨d0, d1, d2, d3, d4, d5, d6, d7, d8⟩, br8)
+
+/-- Straight-line IR evaluator for `secp521r1_scalar_negate`, mirroring
+    `acc = a0 | ... | a8; nz_mask = ~ct_eq_mask(acc, 0); r = (N - a) & nz_mask`. -/
+def evalScalarNegateIR (a : Scalar9) : Scalar9 :=
+  let acc := a.d0 ||| a.d1 ||| a.d2 ||| a.d3 ||| a.d4 ||| a.d5 ||| a.d6 ||| a.d7 ||| a.d8
+  if acc == 0 then
+    ⟨0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+  else
+    (scalarSubN9 a).1
+
+private theorem lor_eq_zero_iff (x y : Nat) : (x ||| y) = 0 ↔ x = 0 ∧ y = 0 := by
+  constructor
+  · intro h
+    constructor
+    · apply Nat.eq_of_testBit_eq
+      intro i
+      have hi := congrArg (fun n => n.testBit i) h
+      rw [Nat.testBit_or, Nat.zero_testBit, Bool.or_eq_false_iff] at hi
+      rw [Nat.zero_testBit]
+      exact hi.1
+    · apply Nat.eq_of_testBit_eq
+      intro i
+      have hi := congrArg (fun n => n.testBit i) h
+      rw [Nat.testBit_or, Nat.zero_testBit, Bool.or_eq_false_iff] at hi
+      rw [Nat.zero_testBit]
+      exact hi.2
+  · rintro ⟨rfl, rfl⟩
+    rfl
+
+/-- Flagship theorem: `evalScalarNegateIR` on any canonical scalar `a < N` has zero borrow
+    underflow in `N - a`, produces a canonical output, and computes `(N - a) % N`. -/
+theorem scalarNegateIR_correct (a : Scalar9) (ha : a.Canonical) :
+    (scalarSubN9 a).2 = 0 ∧
+    (evalScalarNegateIR a).Canonical ∧
+    (evalScalarNegateIR a).toNat = (N - a.toNat) % N ∧
+    (a.toNat + (evalScalarNegateIR a).toNat) % N = 0 := by
+  rcases ha.1 with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  have hsub : (scalarSubN9 a).1.LimbsU64 ∧ (scalarSubN9 a).2 = 0 ∧
+      (scalarSubN9 a).1.toNat + a.toNat = N := by
+    unfold scalarSubN9
+    have e0 := csubN9Step_spec (nLimb 0) a.d0 0 (nLimb_lt_B64 0) h0 (by omega)
+    dsimp only at e0; generalize csubN9Step (nLimb 0) a.d0 0 = r0 at e0 ⊢; rcases r0 with ⟨d0, br0⟩; dsimp only at e0 ⊢
+    have e1 := csubN9Step_spec (nLimb 1) a.d1 br0 (nLimb_lt_B64 1) h1 e0.2.1
+    dsimp only at e1; generalize csubN9Step (nLimb 1) a.d1 br0 = r1 at e1 ⊢; rcases r1 with ⟨d1, br1⟩; dsimp only at e1 ⊢
+    have e2 := csubN9Step_spec (nLimb 2) a.d2 br1 (nLimb_lt_B64 2) h2 e1.2.1
+    dsimp only at e2; generalize csubN9Step (nLimb 2) a.d2 br1 = r2 at e2 ⊢; rcases r2 with ⟨d2, br2⟩; dsimp only at e2 ⊢
+    have e3 := csubN9Step_spec (nLimb 3) a.d3 br2 (nLimb_lt_B64 3) h3 e2.2.1
+    dsimp only at e3; generalize csubN9Step (nLimb 3) a.d3 br2 = r3 at e3 ⊢; rcases r3 with ⟨d3, br3⟩; dsimp only at e3 ⊢
+    have e4 := csubN9Step_spec (nLimb 4) a.d4 br3 (nLimb_lt_B64 4) h4 e3.2.1
+    dsimp only at e4; generalize csubN9Step (nLimb 4) a.d4 br3 = r4 at e4 ⊢; rcases r4 with ⟨d4, br4⟩; dsimp only at e4 ⊢
+    have e5 := csubN9Step_spec (nLimb 5) a.d5 br4 (nLimb_lt_B64 5) h5 e4.2.1
+    dsimp only at e5; generalize csubN9Step (nLimb 5) a.d5 br4 = r5 at e5 ⊢; rcases r5 with ⟨d5, br5⟩; dsimp only at e5 ⊢
+    have e6 := csubN9Step_spec (nLimb 6) a.d6 br5 (nLimb_lt_B64 6) h6 e5.2.1
+    dsimp only at e6; generalize csubN9Step (nLimb 6) a.d6 br5 = r6 at e6 ⊢; rcases r6 with ⟨d6, br6⟩; dsimp only at e6 ⊢
+    have e7 := csubN9Step_spec (nLimb 7) a.d7 br6 (nLimb_lt_B64 7) h7 e6.2.1
+    dsimp only at e7; generalize csubN9Step (nLimb 7) a.d7 br6 = r7 at e7 ⊢; rcases r7 with ⟨d7, br7⟩; dsimp only at e7 ⊢
+    have e8 := csubN9Step_spec (nLimb 8) a.d8 br7 (nLimb_lt_B64 8) h8 e7.2.1
+    dsimp only at e8; generalize csubN9Step (nLimb 8) a.d8 br7 = r8 at e8 ⊢; rcases r8 with ⟨d8, br8⟩; dsimp only at e8 ⊢
+    have hN := valN_nLimb_eq_N
+    simp only [valN] at hN
+    have hsum :
+        (Scalar9.mk d0 d1 d2 d3 d4 d5 d6 d7 d8).toNat + a.toNat =
+        N + br8 * 2 ^ 576 := by
+      rw [← hN]
+      unfold Scalar9.toNat; dsimp only
+      have q0 := e0.2.2; have q1 := e1.2.2; have q2 := e2.2.2
+      have q3 := e3.2.2; have q4 := e4.2.2; have q5 := e5.2.2
+      have q6 := e6.2.2; have q7 := e7.2.2; have q8 := e8.2.2
+      unfold B64 at q0 q1 q2 q3 q4 q5 q6 q7 q8
+      grind
+    have hd_lt : (Scalar9.mk d0 d1 d2 d3 d4 d5 d6 d7 d8).toNat < 2 ^ 576 := by
+      have b0 := e0.1; have b1 := e1.1; have b2 := e2.1
+      have b3 := e3.1; have b4 := e4.1; have b5 := e5.1
+      have b6 := e6.1; have b7 := e7.1; have b8 := e8.1
+      unfold Scalar9.toNat B64 at *; dsimp only; omega
+    have hbr8_zero : br8 = 0 := by
+      have ha_lt_N := ha.2
+      have hbr8_le := e8.2.1
+      have hN_lt := N_lt_2_521
+      clear h0 h1 h2 h3 h4 h5 h6 h7 h8 e0 e1 e2 e3 e4 e5 e6 e7 e8 hN
+      by_cases hbr0 : br8 = 0
+      · exact hbr0
+      · have hbr1 : br8 = 1 := by omega
+        rw [hbr1, Nat.one_mul] at hsum
+        omega
+    have hsum0 : (Scalar9.mk d0 d1 d2 d3 d4 d5 d6 d7 d8).toNat + a.toNat = N := by
+      rw [hbr8_zero, Nat.zero_mul, Nat.add_zero] at hsum; exact hsum
+    exact ⟨⟨e0.1, e1.1, e2.1, e3.1, e4.1, e5.1, e6.1, e7.1, e8.1⟩, hbr8_zero, hsum0⟩
+  have hacc_iff :
+      (a.d0 ||| a.d1 ||| a.d2 ||| a.d3 ||| a.d4 ||| a.d5 ||| a.d6 ||| a.d7 ||| a.d8) = 0 ↔
+      a.toNat = 0 := by
+    simp only [lor_eq_zero_iff]
+    unfold Scalar9.toNat
+    omega
+  unfold evalScalarNegateIR
+  dsimp only
+  split
+  · rename_i hcond
+    have ha0 : a.toNat = 0 := hacc_iff.mp (beq_iff_eq.mp hcond)
+    refine ⟨hsub.2.1, ?_, ?_, ?_⟩
+    · refine ⟨?_, ?_⟩
+      · unfold Scalar9.LimbsU64 B64; dsimp only; omega
+      · unfold Scalar9.toNat; dsimp only; exact N_pos
+    · rw [ha0, Nat.sub_zero, Nat.mod_self]; rfl
+    · rw [ha0]; simp [Scalar9.toNat]
+  · rename_i hcond
+    have ha_ne0 : a.toNat ≠ 0 := by
+      intro heq
+      apply hcond
+      exact beq_iff_eq.mpr (hacc_iff.mpr heq)
+    have hres_eq : (scalarSubN9 a).1.toNat = N - a.toNat := by omega
+    have hres_lt : (scalarSubN9 a).1.toNat < N := by omega
+    refine ⟨hsub.2.1, ⟨hsub.1, hres_lt⟩, ?_, ?_⟩
+    · rw [hres_eq, Nat.mod_eq_of_lt (by omega)]
+    · have hsum_N : a.toNat + (scalarSubN9 a).1.toNat = N := by omega
+      rw [hsum_N, Nat.mod_self]
 
 /-- Split a 17-limb value `p` at bit 521 into `p_lo[0..8]` and `hi[0..8]`. -/
 def split17Lo (p : Nat → Nat) : Nat → Nat
@@ -1669,6 +2289,61 @@ def emitFeNormWeakC : String :=
   "    r->n[6] = t6; r->n[7] = t7; r->n[8] = t8;\n" ++
   "}\n"
 
+/-- Emit `secp521r1_fe_normalize` directly from `feNormFullSchedule` + constant-time `eq_p` mask. -/
+def emitFeNormC : String :=
+  let body := String.join (feNormFullSchedule.map emitFeCarryStepC)
+  "static void secp521r1_fe_normalize(secp521r1_fe *r) {\n" ++
+  "    uint64_t t0 = r->n[0], t1 = r->n[1], t2 = r->n[2];\n" ++
+  "    uint64_t t3 = r->n[3], t4 = r->n[4], t5 = r->n[5];\n" ++
+  "    uint64_t t6 = r->n[6], t7 = r->n[7], t8 = r->n[8];\n" ++
+  "    uint64_t eq_p, mask;\n\n" ++
+  body ++ "\n" ++
+  "    eq_p = secp521r1_ct_eq_mask_u64(t0 & t1 & t2 & t3 & t4 & t5 & t6 & t7, SECP521R1_FE_MASK58)\n" ++
+  "         & secp521r1_ct_eq_mask_u64(t8, SECP521R1_FE_MASK57);\n" ++
+  "    mask = ~eq_p;\n\n" ++
+  "    r->n[0] = t0 & mask; r->n[1] = t1 & mask; r->n[2] = t2 & mask;\n" ++
+  "    r->n[3] = t3 & mask; r->n[4] = t4 & mask; r->n[5] = t5 & mask;\n" ++
+  "    r->n[6] = t6 & mask; r->n[7] = t7 & mask; r->n[8] = t8 & mask;\n" ++
+  "}\n"
+
+/-- Emit `secp521r1_fe_negate` directly from `feNegateRaw` + `feNormWeakSchedule`. -/
+def emitFeNegateC : String :=
+  let body := String.join (feNormWeakSchedule.map emitFeCarryStepC)
+  "static void secp521r1_fe_negate(secp521r1_fe *r, const secp521r1_fe *a) {\n" ++
+  "    uint64_t t0 = (2ULL * SECP521R1_FE_MASK58) - a->n[0];\n" ++
+  "    uint64_t t1 = (2ULL * SECP521R1_FE_MASK58) - a->n[1];\n" ++
+  "    uint64_t t2 = (2ULL * SECP521R1_FE_MASK58) - a->n[2];\n" ++
+  "    uint64_t t3 = (2ULL * SECP521R1_FE_MASK58) - a->n[3];\n" ++
+  "    uint64_t t4 = (2ULL * SECP521R1_FE_MASK58) - a->n[4];\n" ++
+  "    uint64_t t5 = (2ULL * SECP521R1_FE_MASK58) - a->n[5];\n" ++
+  "    uint64_t t6 = (2ULL * SECP521R1_FE_MASK58) - a->n[6];\n" ++
+  "    uint64_t t7 = (2ULL * SECP521R1_FE_MASK58) - a->n[7];\n" ++
+  "    uint64_t t8 = (2ULL * SECP521R1_FE_MASK57) - a->n[8];\n\n" ++
+  body ++ "\n" ++
+  "    r->n[0] = t0; r->n[1] = t1; r->n[2] = t2;\n" ++
+  "    r->n[3] = t3; r->n[4] = t4; r->n[5] = t5;\n" ++
+  "    r->n[6] = t6; r->n[7] = t7; r->n[8] = t8;\n" ++
+  "}\n"
+
+/-- Emit `secp521r1_fe_sub` directly from `feSubRaw` + `feNormWeakSchedule`. -/
+def emitFeSubC : String :=
+  let body := String.join (feNormWeakSchedule.map emitFeCarryStepC)
+  "static void secp521r1_fe_sub(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b) {\n" ++
+  "    uint64_t t0 = a->n[0] + ((2ULL * SECP521R1_FE_MASK58) - b->n[0]);\n" ++
+  "    uint64_t t1 = a->n[1] + ((2ULL * SECP521R1_FE_MASK58) - b->n[1]);\n" ++
+  "    uint64_t t2 = a->n[2] + ((2ULL * SECP521R1_FE_MASK58) - b->n[2]);\n" ++
+  "    uint64_t t3 = a->n[3] + ((2ULL * SECP521R1_FE_MASK58) - b->n[3]);\n" ++
+  "    uint64_t t4 = a->n[4] + ((2ULL * SECP521R1_FE_MASK58) - b->n[4]);\n" ++
+  "    uint64_t t5 = a->n[5] + ((2ULL * SECP521R1_FE_MASK58) - b->n[5]);\n" ++
+  "    uint64_t t6 = a->n[6] + ((2ULL * SECP521R1_FE_MASK58) - b->n[6]);\n" ++
+  "    uint64_t t7 = a->n[7] + ((2ULL * SECP521R1_FE_MASK58) - b->n[7]);\n" ++
+  "    uint64_t t8 = a->n[8] + ((2ULL * SECP521R1_FE_MASK57) - b->n[8]);\n\n" ++
+  body ++ "\n" ++
+  "    r->n[0] = t0; r->n[1] = t1; r->n[2] = t2;\n" ++
+  "    r->n[3] = t3; r->n[4] = t4; r->n[5] = t5;\n" ++
+  "    r->n[6] = t6; r->n[7] = t7; r->n[8] = t8;\n" ++
+  "}\n"
+
 private def feTermUsesShift (cols : List (List FeTerm)) (idx coeff : Nat) : Bool :=
   cols.any fun col => col.any fun tm => tm.aIdx == idx && tm.coeff == coeff
 
@@ -1780,7 +2455,8 @@ def emitFeSqrC : String :=
 
 /-- Emit all verified field arithmetic C99 functions. -/
 def emitFieldArithC : String :=
-  emitFeNormWeakC ++ "\n" ++ emitFeMulC ++ "\n" ++ emitFeSqrC
+  emitFeNormWeakC ++ "\n" ++ emitFeNormC ++ "\n" ++ emitFeNegateC ++ "\n" ++
+  emitFeSubC ++ "\n" ++ emitFeMulC ++ "\n" ++ emitFeSqrC
 
 /-! ### Comba 64-bit C99 Pretty-Printer -/
 
@@ -1900,8 +2576,60 @@ def emitScalarSqrC : String :=
   "    secp521r1_scalar_reduce_1042(r, p);\n" ++
   "}\n"
 
+/-- Emit `secp521r1_scalar_add` directly from `add9` + single-pass `csubN9WithFlag`. -/
+def emitScalarAddC : String :=
+  let addSteps := String.join ((List.range 8).map fun i =>
+    s!"    carry = secp521r1_add_carry_u64(a{i}, b{i}, carry, &s{i});\n") ++
+    "    s8 = a8 + b8 + carry;\n"
+  let subSteps := String.join ((List.range 9).map fun i =>
+    s!"    borrow = secp521r1_sub_borrow_u64(s{i}, SECP521R1_N[{i}], borrow, &d{i});\n")
+  let outStores := String.join ((List.range 9).map fun i =>
+    s!"    r->d[{i}] = (s{i} & nmask) | (d{i} & mask);\n")
+  "static int secp521r1_scalar_add(secp521r1_scalar *r, const secp521r1_scalar *a, const secp521r1_scalar *b) {\n" ++
+  "    uint64_t a0 = a->d[0], a1 = a->d[1], a2 = a->d[2];\n" ++
+  "    uint64_t a3 = a->d[3], a4 = a->d[4], a5 = a->d[5];\n" ++
+  "    uint64_t a6 = a->d[6], a7 = a->d[7], a8 = a->d[8];\n" ++
+  "    uint64_t b0 = b->d[0], b1 = b->d[1], b2 = b->d[2];\n" ++
+  "    uint64_t b3 = b->d[3], b4 = b->d[4], b5 = b->d[5];\n" ++
+  "    uint64_t b6 = b->d[6], b7 = b->d[7], b8 = b->d[8];\n" ++
+  "    uint64_t s0, s1, s2, s3, s4, s5, s6, s7, s8;\n" ++
+  "    uint64_t d0, d1, d2, d3, d4, d5, d6, d7, d8;\n" ++
+  "    uint64_t carry, borrow, mask, nmask;\n" ++
+  "    int ov;\n\n" ++
+  "    carry = 0;\n" ++
+  addSteps ++ "\n" ++
+  "    borrow = 0;\n" ++
+  subSteps ++ "\n" ++
+  "    ov = (int)(1ULL - borrow);\n" ++
+  "    mask = secp521r1_ct_mask_u64(ov);\n" ++
+  "    nmask = ~mask;\n\n" ++
+  outStores ++
+  "    return ov;\n" ++
+  "}\n"
+
+/-- Emit `secp521r1_scalar_negate` directly from `scalarSubN9` + constant-time zero mask. -/
+def emitScalarNegateC : String :=
+  let subSteps := String.join ((List.range 8).map fun i =>
+    s!"    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[{i}], a{i}, borrow, &d{i});\n") ++
+    "    d8 = (SECP521R1_N[8] - a8) - borrow;\n"
+  "static void secp521r1_scalar_negate(secp521r1_scalar *r, const secp521r1_scalar *a) {\n" ++
+  "    uint64_t a0 = a->d[0], a1 = a->d[1], a2 = a->d[2];\n" ++
+  "    uint64_t a3 = a->d[3], a4 = a->d[4], a5 = a->d[5];\n" ++
+  "    uint64_t a6 = a->d[6], a7 = a->d[7], a8 = a->d[8];\n" ++
+  "    uint64_t acc = a0 | a1 | a2 | a3 | a4 | a5 | a6 | a7 | a8;\n" ++
+  "    uint64_t nz_mask = ~secp521r1_ct_eq_mask_u64(acc, 0ULL);\n" ++
+  "    uint64_t d0, d1, d2, d3, d4, d5, d6, d7, d8;\n" ++
+  "    uint64_t borrow;\n\n" ++
+  "    borrow = 0;\n" ++
+  subSteps ++ "\n" ++
+  "    r->d[0] = d0 & nz_mask; r->d[1] = d1 & nz_mask; r->d[2] = d2 & nz_mask;\n" ++
+  "    r->d[3] = d3 & nz_mask; r->d[4] = d4 & nz_mask; r->d[5] = d5 & nz_mask;\n" ++
+  "    r->d[6] = d6 & nz_mask; r->d[7] = d7 & nz_mask; r->d[8] = d8 & nz_mask;\n" ++
+  "}\n"
+
 /-- Emit all verified scalar arithmetic C99 functions. -/
 def emitScalarArithC : String :=
+  emitScalarAddC ++ "\n" ++ emitScalarNegateC ++ "\n" ++
   emitScalarReduce1042C ++ "\n" ++ emitScalarMulC ++ "\n" ++ emitScalarSqrC
 
 /-- Emit a single guarded header `src/arith_generated.h` providing both

@@ -28,6 +28,94 @@ static void secp521r1_fe_normalize_weak(secp521r1_fe *r) {
     r->n[6] = t6; r->n[7] = t7; r->n[8] = t8;
 }
 
+static void secp521r1_fe_normalize(secp521r1_fe *r) {
+    uint64_t t0 = r->n[0], t1 = r->n[1], t2 = r->n[2];
+    uint64_t t3 = r->n[3], t4 = r->n[4], t5 = r->n[5];
+    uint64_t t6 = r->n[6], t7 = r->n[7], t8 = r->n[8];
+    uint64_t eq_p, mask;
+
+    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
+    t2 += (t1 >> 58); t1 &= SECP521R1_FE_MASK58;
+    t3 += (t2 >> 58); t2 &= SECP521R1_FE_MASK58;
+    t4 += (t3 >> 58); t3 &= SECP521R1_FE_MASK58;
+    t5 += (t4 >> 58); t4 &= SECP521R1_FE_MASK58;
+    t6 += (t5 >> 58); t5 &= SECP521R1_FE_MASK58;
+    t7 += (t6 >> 58); t6 &= SECP521R1_FE_MASK58;
+    t8 += (t7 >> 58); t7 &= SECP521R1_FE_MASK58;
+    t0 += (t8 >> 57); t8 &= SECP521R1_FE_MASK57;
+    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
+    t2 += (t1 >> 58); t1 &= SECP521R1_FE_MASK58;
+    t3 += (t2 >> 58); t2 &= SECP521R1_FE_MASK58;
+    t4 += (t3 >> 58); t3 &= SECP521R1_FE_MASK58;
+    t5 += (t4 >> 58); t4 &= SECP521R1_FE_MASK58;
+    t6 += (t5 >> 58); t5 &= SECP521R1_FE_MASK58;
+    t7 += (t6 >> 58); t6 &= SECP521R1_FE_MASK58;
+    t8 += (t7 >> 58); t7 &= SECP521R1_FE_MASK58;
+    t0 += (t8 >> 57); t8 &= SECP521R1_FE_MASK57;
+
+    eq_p = secp521r1_ct_eq_mask_u64(t0 & t1 & t2 & t3 & t4 & t5 & t6 & t7, SECP521R1_FE_MASK58)
+         & secp521r1_ct_eq_mask_u64(t8, SECP521R1_FE_MASK57);
+    mask = ~eq_p;
+
+    r->n[0] = t0 & mask; r->n[1] = t1 & mask; r->n[2] = t2 & mask;
+    r->n[3] = t3 & mask; r->n[4] = t4 & mask; r->n[5] = t5 & mask;
+    r->n[6] = t6 & mask; r->n[7] = t7 & mask; r->n[8] = t8 & mask;
+}
+
+static void secp521r1_fe_negate(secp521r1_fe *r, const secp521r1_fe *a) {
+    uint64_t t0 = (2ULL * SECP521R1_FE_MASK58) - a->n[0];
+    uint64_t t1 = (2ULL * SECP521R1_FE_MASK58) - a->n[1];
+    uint64_t t2 = (2ULL * SECP521R1_FE_MASK58) - a->n[2];
+    uint64_t t3 = (2ULL * SECP521R1_FE_MASK58) - a->n[3];
+    uint64_t t4 = (2ULL * SECP521R1_FE_MASK58) - a->n[4];
+    uint64_t t5 = (2ULL * SECP521R1_FE_MASK58) - a->n[5];
+    uint64_t t6 = (2ULL * SECP521R1_FE_MASK58) - a->n[6];
+    uint64_t t7 = (2ULL * SECP521R1_FE_MASK58) - a->n[7];
+    uint64_t t8 = (2ULL * SECP521R1_FE_MASK57) - a->n[8];
+
+    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
+    t2 += (t1 >> 58); t1 &= SECP521R1_FE_MASK58;
+    t3 += (t2 >> 58); t2 &= SECP521R1_FE_MASK58;
+    t4 += (t3 >> 58); t3 &= SECP521R1_FE_MASK58;
+    t5 += (t4 >> 58); t4 &= SECP521R1_FE_MASK58;
+    t6 += (t5 >> 58); t5 &= SECP521R1_FE_MASK58;
+    t7 += (t6 >> 58); t6 &= SECP521R1_FE_MASK58;
+    t8 += (t7 >> 58); t7 &= SECP521R1_FE_MASK58;
+    t0 += (t8 >> 57); t8 &= SECP521R1_FE_MASK57;
+    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
+
+    r->n[0] = t0; r->n[1] = t1; r->n[2] = t2;
+    r->n[3] = t3; r->n[4] = t4; r->n[5] = t5;
+    r->n[6] = t6; r->n[7] = t7; r->n[8] = t8;
+}
+
+static void secp521r1_fe_sub(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b) {
+    uint64_t t0 = a->n[0] + ((2ULL * SECP521R1_FE_MASK58) - b->n[0]);
+    uint64_t t1 = a->n[1] + ((2ULL * SECP521R1_FE_MASK58) - b->n[1]);
+    uint64_t t2 = a->n[2] + ((2ULL * SECP521R1_FE_MASK58) - b->n[2]);
+    uint64_t t3 = a->n[3] + ((2ULL * SECP521R1_FE_MASK58) - b->n[3]);
+    uint64_t t4 = a->n[4] + ((2ULL * SECP521R1_FE_MASK58) - b->n[4]);
+    uint64_t t5 = a->n[5] + ((2ULL * SECP521R1_FE_MASK58) - b->n[5]);
+    uint64_t t6 = a->n[6] + ((2ULL * SECP521R1_FE_MASK58) - b->n[6]);
+    uint64_t t7 = a->n[7] + ((2ULL * SECP521R1_FE_MASK58) - b->n[7]);
+    uint64_t t8 = a->n[8] + ((2ULL * SECP521R1_FE_MASK57) - b->n[8]);
+
+    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
+    t2 += (t1 >> 58); t1 &= SECP521R1_FE_MASK58;
+    t3 += (t2 >> 58); t2 &= SECP521R1_FE_MASK58;
+    t4 += (t3 >> 58); t3 &= SECP521R1_FE_MASK58;
+    t5 += (t4 >> 58); t4 &= SECP521R1_FE_MASK58;
+    t6 += (t5 >> 58); t5 &= SECP521R1_FE_MASK58;
+    t7 += (t6 >> 58); t6 &= SECP521R1_FE_MASK58;
+    t8 += (t7 >> 58); t7 &= SECP521R1_FE_MASK58;
+    t0 += (t8 >> 57); t8 &= SECP521R1_FE_MASK57;
+    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
+
+    r->n[0] = t0; r->n[1] = t1; r->n[2] = t2;
+    r->n[3] = t3; r->n[4] = t4; r->n[5] = t5;
+    r->n[6] = t6; r->n[7] = t7; r->n[8] = t8;
+}
+
 static void secp521r1_fe_mul(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b) {
     uint64_t a0 = a->n[0], a1 = a->n[1], a2 = a->n[2];
     uint64_t a3 = a->n[3], a4 = a->n[4], a5 = a->n[5];
@@ -137,6 +225,81 @@ static void secp521r1_fe_sqr(secp521r1_fe *r, const secp521r1_fe *a) {
 #ifdef SECP521R1_ARITH_IMPL_SCALAR
 #ifndef SECP521R1_ARITH_GENERATED_SCALAR_H
 #define SECP521R1_ARITH_GENERATED_SCALAR_H
+
+static int secp521r1_scalar_add(secp521r1_scalar *r, const secp521r1_scalar *a, const secp521r1_scalar *b) {
+    uint64_t a0 = a->d[0], a1 = a->d[1], a2 = a->d[2];
+    uint64_t a3 = a->d[3], a4 = a->d[4], a5 = a->d[5];
+    uint64_t a6 = a->d[6], a7 = a->d[7], a8 = a->d[8];
+    uint64_t b0 = b->d[0], b1 = b->d[1], b2 = b->d[2];
+    uint64_t b3 = b->d[3], b4 = b->d[4], b5 = b->d[5];
+    uint64_t b6 = b->d[6], b7 = b->d[7], b8 = b->d[8];
+    uint64_t s0, s1, s2, s3, s4, s5, s6, s7, s8;
+    uint64_t d0, d1, d2, d3, d4, d5, d6, d7, d8;
+    uint64_t carry, borrow, mask, nmask;
+    int ov;
+
+    carry = 0;
+    carry = secp521r1_add_carry_u64(a0, b0, carry, &s0);
+    carry = secp521r1_add_carry_u64(a1, b1, carry, &s1);
+    carry = secp521r1_add_carry_u64(a2, b2, carry, &s2);
+    carry = secp521r1_add_carry_u64(a3, b3, carry, &s3);
+    carry = secp521r1_add_carry_u64(a4, b4, carry, &s4);
+    carry = secp521r1_add_carry_u64(a5, b5, carry, &s5);
+    carry = secp521r1_add_carry_u64(a6, b6, carry, &s6);
+    carry = secp521r1_add_carry_u64(a7, b7, carry, &s7);
+    s8 = a8 + b8 + carry;
+
+    borrow = 0;
+    borrow = secp521r1_sub_borrow_u64(s0, SECP521R1_N[0], borrow, &d0);
+    borrow = secp521r1_sub_borrow_u64(s1, SECP521R1_N[1], borrow, &d1);
+    borrow = secp521r1_sub_borrow_u64(s2, SECP521R1_N[2], borrow, &d2);
+    borrow = secp521r1_sub_borrow_u64(s3, SECP521R1_N[3], borrow, &d3);
+    borrow = secp521r1_sub_borrow_u64(s4, SECP521R1_N[4], borrow, &d4);
+    borrow = secp521r1_sub_borrow_u64(s5, SECP521R1_N[5], borrow, &d5);
+    borrow = secp521r1_sub_borrow_u64(s6, SECP521R1_N[6], borrow, &d6);
+    borrow = secp521r1_sub_borrow_u64(s7, SECP521R1_N[7], borrow, &d7);
+    borrow = secp521r1_sub_borrow_u64(s8, SECP521R1_N[8], borrow, &d8);
+
+    ov = (int)(1ULL - borrow);
+    mask = secp521r1_ct_mask_u64(ov);
+    nmask = ~mask;
+
+    r->d[0] = (s0 & nmask) | (d0 & mask);
+    r->d[1] = (s1 & nmask) | (d1 & mask);
+    r->d[2] = (s2 & nmask) | (d2 & mask);
+    r->d[3] = (s3 & nmask) | (d3 & mask);
+    r->d[4] = (s4 & nmask) | (d4 & mask);
+    r->d[5] = (s5 & nmask) | (d5 & mask);
+    r->d[6] = (s6 & nmask) | (d6 & mask);
+    r->d[7] = (s7 & nmask) | (d7 & mask);
+    r->d[8] = (s8 & nmask) | (d8 & mask);
+    return ov;
+}
+
+static void secp521r1_scalar_negate(secp521r1_scalar *r, const secp521r1_scalar *a) {
+    uint64_t a0 = a->d[0], a1 = a->d[1], a2 = a->d[2];
+    uint64_t a3 = a->d[3], a4 = a->d[4], a5 = a->d[5];
+    uint64_t a6 = a->d[6], a7 = a->d[7], a8 = a->d[8];
+    uint64_t acc = a0 | a1 | a2 | a3 | a4 | a5 | a6 | a7 | a8;
+    uint64_t nz_mask = ~secp521r1_ct_eq_mask_u64(acc, 0ULL);
+    uint64_t d0, d1, d2, d3, d4, d5, d6, d7, d8;
+    uint64_t borrow;
+
+    borrow = 0;
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[0], a0, borrow, &d0);
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[1], a1, borrow, &d1);
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[2], a2, borrow, &d2);
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[3], a3, borrow, &d3);
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[4], a4, borrow, &d4);
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[5], a5, borrow, &d5);
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[6], a6, borrow, &d6);
+    borrow = secp521r1_sub_borrow_u64(SECP521R1_N[7], a7, borrow, &d7);
+    d8 = (SECP521R1_N[8] - a8) - borrow;
+
+    r->d[0] = d0 & nz_mask; r->d[1] = d1 & nz_mask; r->d[2] = d2 & nz_mask;
+    r->d[3] = d3 & nz_mask; r->d[4] = d4 & nz_mask; r->d[5] = d5 & nz_mask;
+    r->d[6] = d6 & nz_mask; r->d[7] = d7 & nz_mask; r->d[8] = d8 & nz_mask;
+}
 
 static void secp521r1_scalar_reduce_1042(secp521r1_scalar *r, const uint64_t p[17]) {
     uint64_t p_lo[9], hi[9], t[13];

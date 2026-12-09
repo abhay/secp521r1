@@ -79,7 +79,7 @@ static unsigned int secp521r1_scalar_get_bits_var(const secp521r1_scalar *a, uns
     return secp521r1_scalar_get_bits(a, offset, count);
 }
 
-/* Lean-extracted 9x64 scalar reduction, multiplication, and symmetric squaring. */
+/* Lean-extracted 9x64 scalar arithmetic (add, negate, reduce_1042, mul, sqr). */
 #define SECP521R1_ARITH_IMPL_SCALAR
 #include "arith_generated.h"
 #undef SECP521R1_ARITH_IMPL_SCALAR
@@ -164,27 +164,6 @@ static void secp521r1_scalar_get_b66(unsigned char *bin, const secp521r1_scalar 
     for (i = 0; i < 8; i++) {
         secp521r1_write_be64(bin + 2 + (size_t)(7 - i) * 8, a->d[i]);
     }
-}
-
-static int secp521r1_scalar_add(secp521r1_scalar *r, const secp521r1_scalar *a, const secp521r1_scalar *b) {
-    uint64_t sum[9];
-    uint64_t carry = 0;
-    int ov, i;
-    for (i = 0; i < 9; i++) {
-        uint64_t s1 = a->d[i] + b->d[i];
-        uint64_t c1 = (s1 < a->d[i]) ? 1ULL : 0ULL;
-        uint64_t s2 = s1 + carry;
-        uint64_t c2 = (s2 < s1) ? 1ULL : 0ULL;
-        sum[i] = s2;
-        carry = c1 + c2;
-    }
-    /* Since a, b < n < 2^521, a + b < 2*n < 2^522, so sum fits in 9 limbs (d[8] < 1024). */
-    ov = secp521r1_scalar_check_overflow_limbs(sum);
-    secp521r1_scalar_csub_n(sum, ov);
-    for (i = 0; i < 9; i++) {
-        r->d[i] = sum[i];
-    }
-    return ov;
 }
 
 #ifdef SECP521R1_MODINV64_AVAILABLE
@@ -441,22 +420,6 @@ static void secp521r1_scalar_inverse_var(secp521r1_scalar *r, const secp521r1_sc
     }
 }
 #endif
-
-static void secp521r1_scalar_negate(secp521r1_scalar *r, const secp521r1_scalar *a) {
-    uint64_t nz_mask = ~secp521r1_ct_mask_u64(secp521r1_scalar_is_zero(a));
-    uint64_t borrow = 0;
-    int i;
-    for (i = 0; i < 9; i++) {
-        uint64_t ni = SECP521R1_N[i];
-        uint64_t ai = a->d[i];
-        uint64_t d1 = ni - ai;
-        uint64_t b1 = (ni < ai) ? 1ULL : 0ULL;
-        uint64_t d2 = d1 - borrow;
-        uint64_t b2 = (d1 < borrow) ? 1ULL : 0ULL;
-        r->d[i] = d2 & nz_mask;
-        borrow = b1 + b2;
-    }
-}
 
 static int secp521r1_scalar_is_zero(const secp521r1_scalar *a) {
     uint64_t acc = a->d[0] | a->d[1] | a->d[2] | a->d[3] | a->d[4] |

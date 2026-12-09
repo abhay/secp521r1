@@ -8,58 +8,10 @@
 #define SECP521R1_FE_MASK58 0x03ffffffffffffffULL
 #define SECP521R1_FE_MASK57 0x01ffffffffffffffULL
 
-/* Lean-extracted 9x58 weak normalization, multiplication, and symmetric squaring. */
+/* Lean-extracted 9x58 field arithmetic (normalize_weak, normalize, negate, sub, mul, sqr). */
 #define SECP521R1_ARITH_IMPL_FIELD
 #include "arith_generated.h"
 #undef SECP521R1_ARITH_IMPL_FIELD
-
-static void secp521r1_fe_normalize(secp521r1_fe *r) {
-    uint64_t t0, t1, t2, t3, t4, t5, t6, t7, t8;
-    uint64_t c, eq_p, mask;
-
-    /* First full carry pass + wrap. */
-    secp521r1_fe_normalize_weak(r);
-
-    /* Second full carry pass ensures value is in [0, 2^521 - 1]. */
-    t0 = r->n[0]; t1 = r->n[1]; t2 = r->n[2];
-    t3 = r->n[3]; t4 = r->n[4]; t5 = r->n[5];
-    t6 = r->n[6]; t7 = r->n[7]; t8 = r->n[8];
-
-    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
-    t2 += (t1 >> 58); t1 &= SECP521R1_FE_MASK58;
-    t3 += (t2 >> 58); t2 &= SECP521R1_FE_MASK58;
-    t4 += (t3 >> 58); t3 &= SECP521R1_FE_MASK58;
-    t5 += (t4 >> 58); t4 &= SECP521R1_FE_MASK58;
-    t6 += (t5 >> 58); t5 &= SECP521R1_FE_MASK58;
-    t7 += (t6 >> 58); t6 &= SECP521R1_FE_MASK58;
-    t8 += (t7 >> 58); t7 &= SECP521R1_FE_MASK58;
-    c = t8 >> 57;
-    t8 &= SECP521R1_FE_MASK57;
-    t0 += c;
-    t1 += (t0 >> 58); t0 &= SECP521R1_FE_MASK58;
-    t2 += (t1 >> 58); t1 &= SECP521R1_FE_MASK58;
-    t3 += (t2 >> 58); t2 &= SECP521R1_FE_MASK58;
-    t4 += (t3 >> 58); t3 &= SECP521R1_FE_MASK58;
-    t5 += (t4 >> 58); t4 &= SECP521R1_FE_MASK58;
-    t6 += (t5 >> 58); t5 &= SECP521R1_FE_MASK58;
-    t7 += (t6 >> 58); t6 &= SECP521R1_FE_MASK58;
-    t8 += (t7 >> 58); t7 &= SECP521R1_FE_MASK58;
-
-    /* Now value is in [0, 2^521 - 1]. Only value == p (all-ones) needs reduction to 0. */
-    eq_p = secp521r1_ct_eq_mask_u64(t0 & t1 & t2 & t3 & t4 & t5 & t6 & t7, SECP521R1_FE_MASK58)
-         & secp521r1_ct_eq_mask_u64(t8, SECP521R1_FE_MASK57);
-    mask = ~eq_p;
-
-    r->n[0] = t0 & mask;
-    r->n[1] = t1 & mask;
-    r->n[2] = t2 & mask;
-    r->n[3] = t3 & mask;
-    r->n[4] = t4 & mask;
-    r->n[5] = t5 & mask;
-    r->n[6] = t6 & mask;
-    r->n[7] = t7 & mask;
-    r->n[8] = t8 & mask;
-}
 
 static void secp521r1_fe_set_int(secp521r1_fe *r, int a) {
     int i;
@@ -174,17 +126,6 @@ static void secp521r1_fe_get_b66(unsigned char *r, const secp521r1_fe *a) {
     }
 }
 
-static void secp521r1_fe_negate(secp521r1_fe *r, const secp521r1_fe *a) {
-    int i;
-    /* All field operations maintain WeakNorm/FeMulOut (n[0..7] <= 2^58, n[8] < 2^57),
-     * so subtracting from 2*p = (2*MASK58, ..., 2*MASK58, 2*MASK57) never underflows. */
-    for (i = 0; i < 8; i++) {
-        r->n[i] = (2ULL * SECP521R1_FE_MASK58) - a->n[i];
-    }
-    r->n[8] = (2ULL * SECP521R1_FE_MASK57) - a->n[8];
-    secp521r1_fe_normalize_weak(r);
-}
-
 static SECP521R1_INLINE void secp521r1_fe_add_raw(secp521r1_fe *r, const secp521r1_fe *a) {
     int i;
     for (i = 0; i < 9; i++) {
@@ -203,11 +144,6 @@ static SECP521R1_INLINE void secp521r1_fe_sub_raw(secp521r1_fe *r, const secp521
         r->n[i] = a->n[i] + ((2ULL * SECP521R1_FE_MASK58) - b->n[i]);
     }
     r->n[8] = a->n[8] + ((2ULL * SECP521R1_FE_MASK57) - b->n[8]);
-}
-
-static void secp521r1_fe_sub(secp521r1_fe *r, const secp521r1_fe *a, const secp521r1_fe *b) {
-    secp521r1_fe_sub_raw(r, a, b);
-    secp521r1_fe_normalize_weak(r);
 }
 
 static SECP521R1_INLINE void secp521r1_fe_mul_int_raw(secp521r1_fe *r, int a) {

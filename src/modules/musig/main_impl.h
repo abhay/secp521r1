@@ -498,6 +498,8 @@ static void secp521r1_musig_nonce_gen_internal(const secp521r1_context *ctx, sec
         secp521r1_ge_to_storage(&st, pk);
         memcpy(secnonce->data + 136, st.data, 132);
     }
+    /* Public nonces R1 = k[0]*G and R2 = k[1]*G are public outputs; k[0], k[1] stay secret. */
+    SECP521R1_DECLASSIFY(ctx, r_aff, sizeof(r_aff));
     secp521r1_musig_pubnonce_save(pubnonce, r_aff);
 
     secp521r1_scalar_clear(&k[0]);
@@ -523,8 +525,12 @@ int secp521r1_musig_nonce_gen(const secp521r1_context *ctx, secp521r1_musig_secn
     ARG_CHECK(pubkey != NULL);
 
     /* Ensure session_secrand64 is non-zero and overwrite it to prevent accidental reuse. */
-    if (secp521r1_is_zero_ct(session_secrand64, 64)) {
-        return 0;
+    {
+        int rand_zero = secp521r1_is_zero_ct(session_secrand64, 64);
+        SECP521R1_DECLASSIFY(ctx, &rand_zero, sizeof(rand_zero));
+        if (rand_zero) {
+            return 0;
+        }
     }
     memcpy(rand64, session_secrand64, 64);
     secp521r1_memclear_explicit(session_secrand64, 64);
@@ -659,18 +665,26 @@ int secp521r1_musig_partial_sign(const secp521r1_context *ctx, secp521r1_musig_p
     ARG_CHECK(session != NULL);
 
     /* Validate secnonce magic and immediately zeroize secnonce to guarantee single-use. */
-    if (memcmp(secnonce->data, SECP521R1_MUSIG_SECNONCE_MAGIC, 4) != 0) {
-        secp521r1_memclear_explicit(secnonce, sizeof(*secnonce));
-        return 0;
+    {
+        int magic_ok = secp521r1_memcmp_ct(secnonce->data, SECP521R1_MUSIG_SECNONCE_MAGIC, 4);
+        SECP521R1_DECLASSIFY(ctx, &magic_ok, sizeof(magic_ok));
+        if (!magic_ok) {
+            secp521r1_memclear_explicit(secnonce, sizeof(*secnonce));
+            return 0;
+        }
     }
     secp521r1_scalar_set_b66(&k[0], secnonce->data + 4, &ov0);
     secp521r1_scalar_set_b66(&k[1], secnonce->data + 70, &ov1);
     memcpy(st.data, secnonce->data + 136, 132);
     secp521r1_memclear_explicit(secnonce, sizeof(*secnonce));
 
-    if (ov0 || ov1 || secp521r1_scalar_is_zero(&k[0]) || secp521r1_scalar_is_zero(&k[1])) {
-        ret = 0;
-        goto cleanup;
+    {
+        int nonces_ok = !(ov0 | ov1 | secp521r1_scalar_is_zero(&k[0]) | secp521r1_scalar_is_zero(&k[1]));
+        SECP521R1_DECLASSIFY(ctx, &nonces_ok, sizeof(nonces_ok));
+        if (!nonces_ok) {
+            ret = 0;
+            goto cleanup;
+        }
     }
 
     if (!secp521r1_musig_keyagg_cache_load(ctx, &ci, keyagg_cache) ||
@@ -680,6 +694,8 @@ int secp521r1_musig_partial_sign(const secp521r1_context *ctx, secp521r1_musig_p
         goto cleanup;
     }
 
+    /* Bytes [136..267] of secnonce store the signer's public key, not secret nonce scalars. */
+    SECP521R1_DECLASSIFY(ctx, st.data, sizeof(st.data));
     secp521r1_ge_from_storage(&secnonce_pk, &st);
     if (!secp521r1_fe_equal(&pk.x, &secnonce_pk.x) || !secp521r1_fe_equal(&pk.y, &secnonce_pk.y)) {
         ret = 0;
@@ -687,15 +703,11 @@ int secp521r1_musig_partial_sign(const secp521r1_context *ctx, secp521r1_musig_p
     }
 
     /* Negate d if g * gacc == -1 (where g = -1 iff agg_pk.y is odd, gacc = -1 iff parity_acc == 1). */
-    if (secp521r1_fe_is_odd(&ci.pk.y) ^ ci.parity_acc) {
-        secp521r1_scalar_negate(&sk, &sk);
-    }
+    secp521r1_scalar_cond_negate(&sk, secp521r1_fe_is_odd(&ci.pk.y) ^ ci.parity_acc);
 
     /* Negate k[0], k[1] if final nonce R has odd y. */
-    if (si.fin_nonce_parity) {
-        secp521r1_scalar_negate(&k[0], &k[0]);
-        secp521r1_scalar_negate(&k[1], &k[1]);
-    }
+    secp521r1_scalar_cond_negate(&k[0], si.fin_nonce_parity);
+    secp521r1_scalar_cond_negate(&k[1], si.fin_nonce_parity);
 
     secp521r1_eckey_pubkey_serialize(&pk, pk_ser, &pk_len, 1);
     secp521r1_musig_keyaggcoef_internal(&coef, ci.pks_hash, pk_ser, ci.second_pk_ser, ci.has_second_pk);
@@ -708,12 +720,14 @@ int secp521r1_musig_partial_sign(const secp521r1_context *ctx, secp521r1_musig_p
     secp521r1_scalar_add(&s, &s, &bk2);
 
     secp521r1_musig_partial_sig_save(partial_sig, &s);
+    SECP521R1_DECLASSIFY(ctx, partial_sig, sizeof(*partial_sig));
 
 cleanup:
     secp521r1_scalar_clear(&sk);
     secp521r1_scalar_clear(&k[0]);
     secp521r1_scalar_clear(&k[1]);
     secp521r1_scalar_clear(&bk2);
+    secp521r1_scalar_clear(&s);
     return ret;
 }
 

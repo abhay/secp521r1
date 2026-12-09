@@ -112,19 +112,33 @@ static SECP521R1_INLINE int secp521r1_is_zero_ct(const unsigned char *buf, size_
     return (int)(((unsigned int)acc - 1U) >> 31);
 }
 
+/* Compiler optimization barrier preventing constant-time masks from being
+ * lowered into secret-dependent branches or cmovs. */
+static SECP521R1_INLINE uint64_t secp521r1_ct_barrier_u64(uint64_t a) {
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__("" : "+r"(a));
+#endif
+    return a;
+}
+
+/* Constant-time unsigned less-than: returns 1ULL if a < b, else 0ULL (zero comparisons/branches). */
+static SECP521R1_INLINE uint64_t secp521r1_ct_lt_u64(uint64_t a, uint64_t b) {
+    return (a ^ ((a ^ b) | ((a - b) ^ b))) >> 63;
+}
+
 /* Constant-time equality mask for uint64_t: returns ~0ULL if a == b, else 0ULL. */
 static SECP521R1_INLINE uint64_t secp521r1_ct_eq_mask_u64(uint64_t a, uint64_t b) {
     uint64_t d = a ^ b;
     /* Collapse d into bit 63: 0 iff d == 0. */
     uint64_t nz = (d | (uint64_t)(0ULL - d)) >> 63;
-    return (uint64_t)(nz - 1ULL);
+    return secp521r1_ct_barrier_u64((uint64_t)(nz - 1ULL));
 }
 
 /* Constant-time mask from boolean flag (0 or nonzero): returns ~0ULL if flag != 0, else 0ULL. */
 static SECP521R1_INLINE uint64_t secp521r1_ct_mask_u64(int flag) {
     uint64_t v = (uint64_t)(unsigned int)flag;
     uint64_t nz = (v | (uint64_t)(0ULL - v)) >> 63;
-    return (uint64_t)(0ULL - nz);
+    return secp521r1_ct_barrier_u64((uint64_t)(0ULL - nz));
 }
 
 /* Constant-time conditional byte copy: if flag != 0, dst[0..n-1] = src[0..n-1]. */
@@ -240,14 +254,14 @@ static SECP521R1_INLINE secp521r1_uint128 secp521r1_u128_mul(uint64_t a, uint64_
 static SECP521R1_INLINE secp521r1_uint128 secp521r1_u128_add(secp521r1_uint128 a, secp521r1_uint128 b) {
     secp521r1_uint128 r;
     r.lo = a.lo + b.lo;
-    r.hi = a.hi + b.hi + (r.lo < a.lo ? 1ULL : 0ULL);
+    r.hi = a.hi + b.hi + secp521r1_ct_lt_u64(r.lo, a.lo);
     return r;
 }
 
 static SECP521R1_INLINE secp521r1_uint128 secp521r1_u128_add_u64(secp521r1_uint128 a, uint64_t b) {
     secp521r1_uint128 r;
     r.lo = a.lo + b;
-    r.hi = a.hi + (r.lo < a.lo ? 1ULL : 0ULL);
+    r.hi = a.hi + secp521r1_ct_lt_u64(r.lo, a.lo);
     return r;
 }
 
@@ -283,5 +297,37 @@ static SECP521R1_INLINE secp521r1_uint128 secp521r1_u128_lshift1(secp521r1_uint1
     return r;
 }
 #endif
+
+/* Constant-time 64-bit add-with-carry: *out = (a + b + carry) mod 2^64, returns new carry in {0, 1}. */
+static SECP521R1_INLINE uint64_t secp521r1_add_carry_u64(uint64_t a, uint64_t b, uint64_t carry, uint64_t *out) {
+#if defined(__SIZEOF_INT128__) && !defined(SECP521R1_NO_INT128)
+    secp521r1_uint128 sum = (secp521r1_uint128)a + (secp521r1_uint128)b + (secp521r1_uint128)carry;
+    *out = (uint64_t)sum;
+    return secp521r1_ct_barrier_u64((uint64_t)(sum >> 64));
+#else
+    uint64_t t1 = a + b;
+    uint64_t c1 = secp521r1_ct_lt_u64(t1, a);
+    uint64_t t2 = t1 + carry;
+    uint64_t c2 = secp521r1_ct_lt_u64(t2, t1);
+    *out = t2;
+    return secp521r1_ct_barrier_u64(c1 + c2);
+#endif
+}
+
+/* Constant-time 64-bit sub-with-borrow: *out = (a - b - borrow) mod 2^64, returns new borrow in {0, 1}. */
+static SECP521R1_INLINE uint64_t secp521r1_sub_borrow_u64(uint64_t a, uint64_t b, uint64_t borrow, uint64_t *out) {
+#if defined(__SIZEOF_INT128__) && !defined(SECP521R1_NO_INT128)
+    secp521r1_uint128 diff = (secp521r1_uint128)a - (secp521r1_uint128)b - (secp521r1_uint128)borrow;
+    *out = (uint64_t)diff;
+    return secp521r1_ct_barrier_u64((uint64_t)(0ULL - (uint64_t)(diff >> 64)));
+#else
+    uint64_t t1 = a - b;
+    uint64_t b1 = secp521r1_ct_lt_u64(a, b);
+    uint64_t t2 = t1 - borrow;
+    uint64_t b2 = secp521r1_ct_lt_u64(t1, borrow);
+    *out = t2;
+    return secp521r1_ct_barrier_u64(b1 + b2);
+#endif
+}
 
 #endif /* SECP521R1_UTIL_H */

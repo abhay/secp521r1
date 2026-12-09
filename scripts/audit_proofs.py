@@ -23,8 +23,13 @@ ROOT_LEAN_FILES = (
 FLAGSHIP_THEOREMS = (
     "Secp521r1.Prime.P_prime",
     "Secp521r1.ArithIR.feNormWeakIR_correct",
+    "Secp521r1.ArithIR.feNormIR_correct",
+    "Secp521r1.ArithIR.feNegateIR_correct",
+    "Secp521r1.ArithIR.feSubIR_correct",
     "Secp521r1.ArithIR.feMulIR_correct",
     "Secp521r1.ArithIR.feSqrIR_correct",
+    "Secp521r1.ArithIR.scalarAddIR_correct",
+    "Secp521r1.ArithIR.scalarNegateIR_correct",
     "Secp521r1.ArithIR.scalarReduce1042IR_exact",
     "Secp521r1.ArithIR.scalarMulReduceIR_correct",
     "Secp521r1.ArithIR.scalarSqrReduceIR_correct",
